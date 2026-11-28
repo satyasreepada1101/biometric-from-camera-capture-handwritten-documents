@@ -11,9 +11,16 @@
 #   features/test_patch_metadata.csv
 #
 # Output:
-#   Page-level features
-#   Classification results
-#   Confusion matrices
+#   classifier_results/
+#       efficientnet_b0_classification_results.csv
+#       confusion_matrix_<classifier>.csv
+#       confusion_matrix_<classifier>.png
+#       X_train_pages.npy
+#       y_train_pages.npy
+#       X_test_pages.npy
+#       y_test_pages.npy
+#       train_page_metadata.csv
+#       test_page_metadata.csv
 #
 # Dataset:
 #   200 pages
@@ -24,23 +31,28 @@
 # NO VALIDATION SET
 # ============================================================
 
+
 from pathlib import Path
 import warnings
 
 import numpy as np
 import pandas as pd
+import matplotlib.pyplot as plt
+import seaborn as sns
 
 from sklearn.preprocessing import StandardScaler
 from sklearn.pipeline import Pipeline
 
 from sklearn.svm import SVC
 from sklearn.neighbors import KNeighborsClassifier
-from sklearn.ensemble import RandomForestClassifier
+from sklearn.ensemble import (
+    RandomForestClassifier,
+    AdaBoostClassifier
+)
 from sklearn.linear_model import LogisticRegression
 from sklearn.naive_bayes import GaussianNB
 from sklearn.tree import DecisionTreeClassifier
 from sklearn.neural_network import MLPClassifier
-from sklearn.ensemble import AdaBoostClassifier
 
 from sklearn.metrics import (
     accuracy_score,
@@ -49,6 +61,11 @@ from sklearn.metrics import (
     f1_score,
     confusion_matrix
 )
+
+
+# ============================================================
+# XGBOOST
+# ============================================================
 
 try:
     from xgboost import XGBClassifier
@@ -67,9 +84,14 @@ warnings.filterwarnings("ignore")
 PROJECT_ROOT = Path("../../")
 
 FEATURE_DIR = Path("features")
-RESULTS_DIR = Path("results")
 
-RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+# Same output structure as AlexNet
+RESULTS_DIR = Path("classifier_results")
+
+RESULTS_DIR.mkdir(
+    parents=True,
+    exist_ok=True
+)
 
 
 # ============================================================
@@ -86,6 +108,7 @@ EXPECTED_FEATURE_DIM = 1280
 print("=" * 70)
 print("LOADING EFFICIENTNET-B0 FEATURES")
 print("=" * 70)
+
 
 X_train_patches = np.load(
     FEATURE_DIR / "X_train_patches.npy"
@@ -131,13 +154,16 @@ print("Test :", test_metadata.shape)
 
 
 if X_train_patches.shape[1] != EXPECTED_FEATURE_DIM:
+
     raise ValueError(
         f"Expected train feature dimension "
         f"{EXPECTED_FEATURE_DIM}, "
         f"found {X_train_patches.shape[1]}"
     )
 
+
 if X_test_patches.shape[1] != EXPECTED_FEATURE_DIM:
+
     raise ValueError(
         f"Expected test feature dimension "
         f"{EXPECTED_FEATURE_DIM}, "
@@ -157,12 +183,14 @@ required_columns = [
 for column in required_columns:
 
     if column not in train_metadata.columns:
+
         raise ValueError(
             f"Missing column '{column}' "
             f"in train metadata"
         )
 
     if column not in test_metadata.columns:
+
         raise ValueError(
             f"Missing column '{column}' "
             f"in test metadata"
@@ -170,15 +198,18 @@ for column in required_columns:
 
 
 if len(X_train_patches) != len(train_metadata):
+
     raise ValueError(
-        "Number of train features does not match "
-        "train metadata"
+        "Number of train features does not "
+        "match train metadata"
     )
 
+
 if len(X_test_patches) != len(test_metadata):
+
     raise ValueError(
-        "Number of test features does not match "
-        "test metadata"
+        "Number of test features does not "
+        "match test metadata"
     )
 
 
@@ -191,9 +222,10 @@ def create_page_features(
     patch_labels,
     metadata
 ):
+
     """
-    Mean-pool all patch features belonging to
-    the same writer + page.
+    Mean-pool all patch features belonging
+    to the same writer + page.
 
     IMPORTANT:
     Page numbers repeat across writers.
@@ -208,10 +240,16 @@ def create_page_features(
     page_labels = []
     page_names = []
 
+
     grouped = metadata.groupby(
-        ["writer_id", "writer", "page"],
+        [
+            "writer_id",
+            "writer",
+            "page"
+        ],
         sort=False
     )
+
 
     for (
         writer_id,
@@ -221,15 +259,22 @@ def create_page_features(
 
         indices = group.index.to_numpy()
 
+
         # ----------------------------------------------------
         # Mean-pool all patches belonging to this page
         # ----------------------------------------------------
 
-        page_feature = patch_features[indices].mean(
+        page_feature = patch_features[
+            indices
+        ].mean(
             axis=0
         )
 
-        page_features.append(page_feature)
+
+        page_features.append(
+            page_feature
+        )
+
 
         # ----------------------------------------------------
         # Writer label
@@ -239,6 +284,7 @@ def create_page_features(
             int(writer_id)
         )
 
+
         # ----------------------------------------------------
         # Unique page name
         # ----------------------------------------------------
@@ -247,19 +293,23 @@ def create_page_features(
             f"{writer}/page_{page}"
         )
 
+
     page_features = np.asarray(
         page_features,
         dtype=np.float32
     )
+
 
     page_labels = np.asarray(
         page_labels,
         dtype=np.int64
     )
 
+
     page_names = np.asarray(
         page_names
     )
+
 
     return (
         page_features,
@@ -277,21 +327,25 @@ print("CREATING PAGE-LEVEL FEATURES")
 print("=" * 70)
 
 
-X_train_pages, y_train_pages, train_page_names = (
-    create_page_features(
-        X_train_patches,
-        y_train_patches,
-        train_metadata
-    )
+(
+    X_train_pages,
+    y_train_pages,
+    train_page_names
+) = create_page_features(
+    X_train_patches,
+    y_train_patches,
+    train_metadata
 )
 
 
-X_test_pages, y_test_pages, test_page_names = (
-    create_page_features(
-        X_test_patches,
-        y_test_patches,
-        test_metadata
-    )
+(
+    X_test_pages,
+    y_test_pages,
+    test_page_names
+) = create_page_features(
+    X_test_patches,
+    y_test_patches,
+    test_metadata
 )
 
 
@@ -364,7 +418,7 @@ print("Test pages :", len(X_test_pages))
 classifiers = {
 
     # --------------------------------------------------------
-    # SVM
+    # SVM RBF
     # --------------------------------------------------------
 
     "SVM_RBF": Pipeline([
@@ -382,6 +436,11 @@ classifiers = {
         )
     ]),
 
+
+    # --------------------------------------------------------
+    # SVM LINEAR
+    # --------------------------------------------------------
+
     "SVM_LINEAR": Pipeline([
         (
             "scaler",
@@ -396,8 +455,9 @@ classifiers = {
         )
     ]),
 
+
     # --------------------------------------------------------
-    # KNN
+    # KNN 3
     # --------------------------------------------------------
 
     "KNN_3": Pipeline([
@@ -413,6 +473,11 @@ classifiers = {
         )
     ]),
 
+
+    # --------------------------------------------------------
+    # KNN 5
+    # --------------------------------------------------------
+
     "KNN_5": Pipeline([
         (
             "scaler",
@@ -426,8 +491,9 @@ classifiers = {
         )
     ]),
 
+
     # --------------------------------------------------------
-    # Random Forest
+    # RANDOM FOREST
     # --------------------------------------------------------
 
     "RandomForest": RandomForestClassifier(
@@ -436,8 +502,9 @@ classifiers = {
         n_jobs=-1
     ),
 
+
     # --------------------------------------------------------
-    # Logistic Regression
+    # LOGISTIC REGRESSION
     # --------------------------------------------------------
 
     "LogisticRegression": Pipeline([
@@ -454,20 +521,23 @@ classifiers = {
         )
     ]),
 
+
     # --------------------------------------------------------
-    # Gaussian Naive Bayes
+    # GAUSSIAN NAIVE BAYES
     # --------------------------------------------------------
 
     "GaussianNB": GaussianNB(),
 
+
     # --------------------------------------------------------
-    # Decision Tree
+    # DECISION TREE
     # --------------------------------------------------------
 
     "DecisionTree": DecisionTreeClassifier(
         max_depth=20,
         random_state=42
     ),
+
 
     # --------------------------------------------------------
     # MLP
@@ -488,8 +558,9 @@ classifiers = {
         )
     ]),
 
+
     # --------------------------------------------------------
-    # AdaBoost
+    # ADABOOST
     # --------------------------------------------------------
 
     "AdaBoost": AdaBoostClassifier(
@@ -700,21 +771,77 @@ for classifier_name, classifier in classifiers.items():
     )
 
 
+    # --------------------------------------------------------
+    # Save confusion matrix CSV
+    # --------------------------------------------------------
+
     cm_df = pd.DataFrame(
         cm
     )
 
 
-    cm_path = (
+    cm_csv_path = (
         RESULTS_DIR /
         f"confusion_matrix_{classifier_name}.csv"
     )
 
 
     cm_df.to_csv(
-        cm_path,
+        cm_csv_path,
         index=False
     )
+
+
+    # --------------------------------------------------------
+    # Save confusion matrix PNG
+    # --------------------------------------------------------
+
+    plt.figure(
+        figsize=(14, 12)
+    )
+
+
+    sns.heatmap(
+        cm,
+        cmap="Blues",
+        annot=False,
+        fmt="d",
+        cbar=True
+    )
+
+
+    plt.title(
+        f"EfficientNet-B0 - {classifier_name}"
+    )
+
+
+    plt.xlabel(
+        "Predicted Writer"
+    )
+
+
+    plt.ylabel(
+        "True Writer"
+    )
+
+
+    plt.tight_layout()
+
+
+    cm_png_path = (
+        RESULTS_DIR /
+        f"confusion_matrix_{classifier_name}.png"
+    )
+
+
+    plt.savefig(
+        cm_png_path,
+        dpi=300,
+        bbox_inches="tight"
+    )
+
+
+    plt.close()
 
 
 # ============================================================
@@ -789,28 +916,28 @@ print("=" * 70)
 
 
 np.save(
-    FEATURE_DIR /
+    RESULTS_DIR /
     "X_train_pages.npy",
     X_train_pages
 )
 
 
 np.save(
-    FEATURE_DIR /
+    RESULTS_DIR /
     "y_train_pages.npy",
     y_train_pages
 )
 
 
 np.save(
-    FEATURE_DIR /
+    RESULTS_DIR /
     "X_test_pages.npy",
     X_test_pages
 )
 
 
 np.save(
-    FEATURE_DIR /
+    RESULTS_DIR /
     "y_test_pages.npy",
     y_test_pages
 )
@@ -858,14 +985,14 @@ test_page_metadata = pd.DataFrame({
 
 
 train_page_metadata.to_csv(
-    FEATURE_DIR /
+    RESULTS_DIR /
     "train_page_metadata.csv",
     index=False
 )
 
 
 test_page_metadata.to_csv(
-    FEATURE_DIR /
+    RESULTS_DIR /
     "test_page_metadata.csv",
     index=False
 )
