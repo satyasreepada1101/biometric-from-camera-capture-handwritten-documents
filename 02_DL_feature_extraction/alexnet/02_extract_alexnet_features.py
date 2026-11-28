@@ -1,4 +1,3 @@
-
 # 02_extract_alexnet_features.py
 #
 # Purpose:
@@ -11,37 +10,36 @@
 #   No backward().
 #   No modification of AlexNet weights.
 #
-# Input:
-#   patch_dataset/train
-#   patch_dataset/test
-#
 # Output:
-#   features/X_train.npy
-#   features/y_train.npy
-#   features/X_test.npy
-#   features/y_test.npy
-#   features/train_metadata.csv
-#   features/test_metadata.csv
+#   features/X_train_patches.npy
+#   features/y_train_patches.npy
+#   features/X_test_patches.npy
+#   features/y_test_patches.npy
+#   features/train_patch_metadata.csv
+#   features/test_patch_metadata.csv
 
 
 from pathlib import Path
 import csv
 
 import numpy as np
+import pandas as pd
 
 from PIL import Image
 
 import torch
-import torch.nn as nn
-
 from torchvision import models, transforms
 
 
-
+# ============================================================
 # CONFIGURATION
+# ============================================================
 
+# Project root:
+# .../biometric-from-camera-capture-handwritten-documents
+PROJECT_ROOT = Path("../../")
 
-PATCH_DATASET_DIR = Path("patch_dataset")
+PATCH_DATASET_DIR = PROJECT_ROOT / "patch_dataset"
 
 FEATURE_DIR = Path("features")
 
@@ -50,9 +48,9 @@ IMAGE_SIZE = 224
 BATCH_SIZE = 32
 
 
-
+# ============================================================
 # DEVICE
-
+# ============================================================
 
 DEVICE = torch.device(
     "cuda" if torch.cuda.is_available()
@@ -68,9 +66,9 @@ print(
 )
 
 
-
+# ============================================================
 # LOAD PRETRAINED ALEXNET
-
+# ============================================================
 
 print(
     "\nLoading pretrained AlexNet..."
@@ -84,26 +82,22 @@ alexnet = models.alexnet(
 
 alexnet = alexnet.to(DEVICE)
 
-# VERY IMPORTANT:
-# Evaluation mode because we are only extracting features.
+# AlexNet is ONLY being used as a feature extractor.
 alexnet.eval()
 
 
-
+# ============================================================
 # IMAGE PREPROCESSING
-
+# ============================================================
 
 transform = transforms.Compose([
 
-    # Every patch becomes exactly 224 x 224.
     transforms.Resize(
         (IMAGE_SIZE, IMAGE_SIZE)
     ),
 
-    # Convert PIL image to tensor.
     transforms.ToTensor(),
 
-    # ImageNet normalization used by the pretrained model.
     transforms.Normalize(
         mean=[
             0.485,
@@ -119,69 +113,124 @@ transform = transforms.Compose([
 ])
 
 
+# ============================================================
+# LOAD DATASET METADATA
+# ============================================================
 
-# GET WRITER DIRECTORIES
+METADATA_PATH = (
+    PATCH_DATASET_DIR /
+    "metadata.csv"
+)
+
+if not METADATA_PATH.exists():
+
+    raise FileNotFoundError(
+        f"Metadata file not found:\n"
+        f"{METADATA_PATH.resolve()}"
+    )
+
+metadata_df = pd.read_csv(
+    METADATA_PATH
+)
 
 
-def get_writer_dirs(split_dir):
+# Keep only patches that were actually saved.
+metadata_df = metadata_df[
+    metadata_df["kept"] == 1
+].copy()
 
-    return sorted(
-        [
-            p for p in split_dir.iterdir()
-            if p.is_dir()
-        ],
-        key=lambda x: x.name
+
+# ============================================================
+# CREATE FULL IMAGE PATH
+# ============================================================
+
+def get_full_image_path(patch_path):
+
+    """
+    Convert the patch_path stored in metadata.csv
+    into the actual path of the image file.
+    """
+
+    path = Path(str(patch_path))
+
+    # If the path is already absolute
+    if path.is_absolute():
+        return path
+
+    # metadata.csv stores paths such as:
+    #
+    # patch_dataset/train/A/page_4_patch_01.jpg
+    #
+    # Therefore resolve them from PROJECT_ROOT.
+    return PROJECT_ROOT / path
+
+
+metadata_df["filepath"] = (
+    metadata_df["patch_path"]
+    .apply(get_full_image_path)
+)
+
+
+# ============================================================
+# CHECK FILES
+# ============================================================
+
+metadata_df = metadata_df[
+    metadata_df["filepath"].apply(
+        lambda p: p.is_file()
+    )
+].copy()
+
+
+print(
+    "\nTotal saved patches:",
+    len(metadata_df)
+)
+
+
+if len(metadata_df) == 0:
+
+    raise RuntimeError(
+        "No patch image files were found."
     )
 
 
+# ============================================================
+# WRITER MAPPING
+# ============================================================
 
-# GET PATCH FILES
+writers = sorted(
+    metadata_df["writer"].unique()
+)
 
+writer_to_idx = {
+    writer: idx
+    for idx, writer in enumerate(writers)
+}
 
-def get_patch_files(split_dir):
-
-    writer_dirs = get_writer_dirs(
-        split_dir
-    )
-
-    samples = []
-
-    for writer_id, writer_dir in enumerate(writer_dirs):
-
-        writer_name = writer_dir.name
-
-        patch_files = sorted(
-            [
-                p for p in writer_dir.iterdir()
-                if p.suffix.lower()
-                in {".jpg", ".jpeg", ".png"}
-            ]
-        )
-
-        for patch_path in patch_files:
-
-            samples.append(
-                {
-                    "path": patch_path,
-                    "writer_id": writer_id,
-                    "writer": writer_name
-                }
-            )
-
-    return samples
+metadata_df["writer_id"] = (
+    metadata_df["writer"]
+    .map(writer_to_idx)
+)
 
 
+print(
+    "Number of writers:",
+    len(writers)
+)
 
+
+# ============================================================
 # EXTRACT FEATURES FROM ONE BATCH
-
+# ============================================================
 
 def extract_batch_features(images):
 
     """
-    images:
+    Input:
         Tensor [batch, 3, 224, 224]
 
-    Returns:
+    Output:
         Tensor [batch, 4096]
     """
 
@@ -211,13 +260,9 @@ def extract_batch_features(images):
         )
 
         # --------------------------------------------
-        # AlexNet classifier EXCEPT final layer
+        # AlexNet classifier except final layer
         #
-        # The final layer gives 1000 ImageNet classes.
-        # We don't want that.
-        #
-        # classifier[:-1] gives the 4096-dimensional
-        # representation before the final classification.
+        # Gives the 4096-D representation.
         # --------------------------------------------
 
         x = alexnet.classifier[:-1](x)
@@ -225,39 +270,46 @@ def extract_batch_features(images):
     return x.cpu()
 
 
+# ============================================================
+# EXTRACT FEATURES FOR ONE SPLIT
+# ============================================================
 
-# EXTRACT FEATURES FOR A SPLIT
-
-
-def extract_features_for_split(split_name):
-
-    split_dir = (
-        PATCH_DATASET_DIR /
-        split_name
-    )
+def extract_features_for_split(
+    split_name
+):
 
     print("\n")
     print("=" * 60)
+
     print(
         f"Processing {split_name.upper()}"
     )
+
     print("=" * 60)
 
-    samples = get_patch_files(
-        split_dir
+
+    split_df = metadata_df[
+        metadata_df["split"] == split_name
+    ].copy()
+
+    split_df = split_df.reset_index(
+        drop=True
     )
+
 
     print(
-        f"\nNumber of patches: "
-        f"{len(samples)}"
+        "\nNumber of patches:",
+        len(split_df)
     )
 
-    if len(samples) == 0:
+
+    if len(split_df) == 0:
 
         raise RuntimeError(
-            f"No patches found in "
-            f"{split_dir}"
+            f"No patches found for "
+            f"split: {split_name}"
         )
+
 
     all_features = []
 
@@ -265,26 +317,29 @@ def extract_features_for_split(split_name):
 
     all_metadata = []
 
-    # --------------------------------------------------------
-    # Process batches manually
-    # --------------------------------------------------------
+
+    # ========================================================
+    # PROCESS BATCHES
+    # ========================================================
 
     for start in range(
         0,
-        len(samples),
+        len(split_df),
         BATCH_SIZE
     ):
 
-        batch_samples = samples[
+        batch_df = split_df.iloc[
             start:start + BATCH_SIZE
         ]
 
+
         batch_images = []
 
-        for sample in batch_samples:
+
+        for _, row in batch_df.iterrows():
 
             image = Image.open(
-                sample["path"]
+                row["filepath"]
             ).convert("RGB")
 
             image = transform(
@@ -295,17 +350,15 @@ def extract_features_for_split(split_name):
                 image
             )
 
-        # --------------------------------------------
-        # Stack batch
-        # --------------------------------------------
+
+        # Stack images
 
         batch_tensor = torch.stack(
             batch_images
         )
 
-        # --------------------------------------------
-        # Extract features
-        # --------------------------------------------
+
+        # Extract 4096-D features
 
         batch_features = (
             extract_batch_features(
@@ -313,52 +366,59 @@ def extract_features_for_split(split_name):
             )
         )
 
+
         batch_features = (
             batch_features.numpy()
         )
 
-        # --------------------------------------------
-        # Store
-        # --------------------------------------------
+
+        # Store features
 
         all_features.append(
             batch_features
         )
 
-        for i, sample in enumerate(
-            batch_samples
-        ):
+
+        # Store metadata
+
+        for _, row in batch_df.iterrows():
 
             all_labels.append(
-                sample["writer_id"]
+                int(row["writer_id"])
             )
 
-            all_metadata.append(
-                {
-                    "writer_id":
-                        sample["writer_id"],
+            all_metadata.append({
 
-                    "writer":
-                        sample["writer"],
+                "writer_id":
+                    int(row["writer_id"]),
 
-                    "patch_path":
-                        str(sample["path"])
-                }
-            )
+                "writer":
+                    row["writer"],
 
-        # --------------------------------------------
-        # Progress
-        # --------------------------------------------
+                "page":
+                    row["page"],
+
+                "split":
+                    row["split"],
+
+                "patch_path":
+                    str(row["patch_path"])
+
+            })
+
 
         processed = min(
             start + BATCH_SIZE,
-            len(samples)
+            len(split_df)
         )
+
 
         print(
             f"Processed "
-            f"{processed}/{len(samples)} patches"
+            f"{processed}/{len(split_df)} "
+            f"patches"
         )
+
 
     # ========================================================
     # COMBINE FEATURES
@@ -369,22 +429,29 @@ def extract_features_for_split(split_name):
         axis=0
     )
 
+
     y = np.array(
         all_labels,
         dtype=np.int64
     )
 
-    print(
-        f"\nRaw patch feature shape: "
-        f"{X.shape}"
-    )
 
     print(
-        "Expected second dimension: 4096"
+        "\nFeature shape:",
+        X.shape
     )
+
+
+    if X.shape[1] != 4096:
+
+        raise ValueError(
+            "Expected 4096-dimensional "
+            "AlexNet features."
+        )
+
 
     # ========================================================
-    # SAVE
+    # SAVE FEATURES
     # ========================================================
 
     FEATURE_DIR.mkdir(
@@ -392,22 +459,36 @@ def extract_features_for_split(split_name):
         exist_ok=True
     )
 
-    np.save(
+
+    feature_path = (
         FEATURE_DIR /
-        f"X_{split_name}_patches.npy",
-        X
+        f"X_{split_name}_patches.npy"
     )
 
-    np.save(
+
+    label_path = (
         FEATURE_DIR /
-        f"y_{split_name}_patches.npy",
-        y
+        f"y_{split_name}_patches.npy"
     )
+
 
     metadata_path = (
         FEATURE_DIR /
         f"{split_name}_patch_metadata.csv"
     )
+
+
+    np.save(
+        feature_path,
+        X
+    )
+
+
+    np.save(
+        label_path,
+        y
+    )
+
 
     with open(
         metadata_path,
@@ -419,105 +500,124 @@ def extract_features_for_split(split_name):
         fieldnames = [
             "writer_id",
             "writer",
+            "page",
+            "split",
             "patch_path"
         ]
+
 
         writer = csv.DictWriter(
             f,
             fieldnames=fieldnames
         )
 
+
         writer.writeheader()
+
 
         writer.writerows(
             all_metadata
         )
 
+
     print(
-        f"\nSaved:"
+        "\nSaved:"
     )
 
     print(
-        FEATURE_DIR /
-        f"X_{split_name}_patches.npy"
+        feature_path
     )
 
     print(
-        FEATURE_DIR /
-        f"y_{split_name}_patches.npy"
+        label_path
     )
 
-    return X, y, all_metadata
+    print(
+        metadata_path
+    )
 
 
+    return (
+        X,
+        y,
+        all_metadata
+    )
 
+
+# ============================================================
 # MAIN
-
+# ============================================================
 
 def main():
-
-    # --------------------------------------------------------
-    # Check patch dataset
-    # --------------------------------------------------------
 
     if not PATCH_DATASET_DIR.exists():
 
         raise FileNotFoundError(
-            "patch_dataset does not exist.\n"
-            "Run 01_create_patches.py first."
+            "patch_dataset does not exist:\n"
+            f"{PATCH_DATASET_DIR.resolve()}"
         )
 
+
     # --------------------------------------------------------
-    # Train features
+    # TRAIN
     # --------------------------------------------------------
 
-    X_train_patches, y_train_patches, train_metadata = (
+    X_train, y_train, train_metadata = (
         extract_features_for_split(
             "train"
         )
     )
 
+
     # --------------------------------------------------------
-    # Test features
+    # TEST
     # --------------------------------------------------------
 
-    X_test_patches, y_test_patches, test_metadata = (
+    X_test, y_test, test_metadata = (
         extract_features_for_split(
             "test"
         )
     )
 
-    # --------------------------------------------------------
-    # SAVE PATCH-LEVEL FEATURES
-    # --------------------------------------------------------
+
+    # ========================================================
+    # FINAL CHECK
+    # ========================================================
 
     print("\n")
     print("=" * 60)
     print("FEATURE EXTRACTION COMPLETE")
     print("=" * 60)
 
-    print(
-        "\nTrain patch features:",
-        X_train_patches.shape
-    )
 
     print(
-        "Test patch features:",
-        X_test_patches.shape
-    )
-
-    print(
-        "\nAlexNet was used ONLY for feature extraction."
-    )
-
-    print(
-        "AlexNet weights were NOT trained or modified."
+        "\nTrain features:",
+        X_train.shape
     )
 
 
+    print(
+        "Test features:",
+        X_test.shape
+    )
 
+
+    print(
+        "\nAlexNet was used ONLY "
+        "for feature extraction."
+    )
+
+
+    print(
+        "AlexNet weights were NOT "
+        "trained or modified."
+    )
+
+
+# ============================================================
 # RUN
-
+# ============================================================
 
 if __name__ == "__main__":
+
     main()
