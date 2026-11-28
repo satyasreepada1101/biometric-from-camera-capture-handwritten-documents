@@ -24,7 +24,7 @@
 # ============================================================
 
 from pathlib import Path
-
+import seaborn as sns
 import numpy as np
 import pandas as pd
 
@@ -462,26 +462,25 @@ except ImportError:
     print(
         "XGBoost will be skipped."
     )
-
-
 # ============================================================
-# TRAIN + EVALUATE
+# TRAIN AND EVALUATE
 # ============================================================
 
 results = []
 
-all_predictions = {}
 
+for name, classifier in classifiers.items():
 
-for classifier_name, classifier in classifiers.items():
+    print("\n")
+    print("=" * 60)
+    print(
+        f"TRAINING: {name}"
+    )
+    print("=" * 60)
 
-    print()
-    print("=" * 70)
-    print(f"Training: {classifier_name}")
-    print("=" * 70)
 
     # --------------------------------------------------------
-    # TRAIN
+    # Train
     # --------------------------------------------------------
 
     classifier.fit(
@@ -489,21 +488,24 @@ for classifier_name, classifier in classifiers.items():
         y_train_pages
     )
 
+
     # --------------------------------------------------------
-    # TRAIN PREDICTION
+    # TRAIN PREDICTIONS
     # --------------------------------------------------------
 
     train_predictions = classifier.predict(
         X_train_pages
     )
 
+
     # --------------------------------------------------------
-    # TEST PREDICTION
+    # TEST PREDICTIONS
     # --------------------------------------------------------
 
     test_predictions = classifier.predict(
         X_test_pages
     )
+
 
     # --------------------------------------------------------
     # TRAIN ACCURACY
@@ -513,6 +515,7 @@ for classifier_name, classifier in classifiers.items():
         y_train_pages,
         train_predictions
     )
+
 
     # --------------------------------------------------------
     # TEST METRICS
@@ -544,102 +547,145 @@ for classifier_name, classifier in classifiers.items():
         zero_division=0
     )
 
+
     # --------------------------------------------------------
-    # SAVE RESULTS
+    # PRINT RESULTS
+    # --------------------------------------------------------
+
+    print(
+        f"Train Accuracy : {train_accuracy:.4f}"
+    )
+
+    print(
+        f"Test Accuracy  : {test_accuracy:.4f}"
+    )
+
+    print(
+        f"Test Precision : {test_precision:.4f}"
+    )
+
+    print(
+        f"Test Recall    : {test_recall:.4f}"
+    )
+
+    print(
+        f"Test F1        : {test_f1:.4f}"
+    )
+
+
+    # --------------------------------------------------------
+    # STORE RESULTS
     # --------------------------------------------------------
 
     results.append({
 
-        "Model":
-            MODEL_NAME,
+        "Model": MODEL_NAME,
 
-        "Classifier":
-            classifier_name,
+        "Classifier": name,
 
-        "Train Accuracy":
-            train_accuracy,
+        "Train Accuracy": train_accuracy,
 
-        "Test Accuracy":
-            test_accuracy,
+        "Test Accuracy": test_accuracy,
 
-        "Test Precision":
-            test_precision,
+        "Test Precision": test_precision,
 
-        "Test Recall":
-            test_recall,
+        "Test Recall": test_recall,
 
-        "Test F1":
-            test_f1
+        "Test F1": test_f1
     })
 
-    all_predictions[classifier_name] = \
+
+    # --------------------------------------------------------
+    # CONFUSION MATRIX
+    # --------------------------------------------------------
+
+    cm = confusion_matrix(
+        y_test_pages,
         test_predictions
+    )
+
 
     # --------------------------------------------------------
-    # PRINT
+    # SAVE CONFUSION MATRIX CSV
     # --------------------------------------------------------
 
-    print(
-        f"Train Accuracy : "
-        f"{train_accuracy:.4f}"
+    cm_df = pd.DataFrame(
+        cm
     )
 
-    print(
-        f"Test Accuracy  : "
-        f"{test_accuracy:.4f}"
+    cm_csv_path = (
+        RESULT_DIR /
+        f"confusion_matrix_{name}.csv"
     )
 
-    print(
-        f"Test Precision : "
-        f"{test_precision:.4f}"
+    cm_df.to_csv(
+        cm_csv_path,
+        index=False
     )
 
-    print(
-        f"Test Recall    : "
-        f"{test_recall:.4f}"
+
+    # --------------------------------------------------------
+    # SAVE CONFUSION MATRIX PNG
+    # --------------------------------------------------------
+
+    plt.figure(
+        figsize=(12, 10)
     )
 
-    print(
-        f"Test F1        : "
-        f"{test_f1:.4f}"
+    sns.heatmap(
+        cm,
+        annot=True,
+        fmt="d",
+        cmap="Blues"
     )
+
+    plt.title(
+        f"{MODEL_NAME} - {name} Confusion Matrix"
+    )
+
+    plt.xlabel(
+        "Predicted Label"
+    )
+
+    plt.ylabel(
+        "True Label"
+    )
+
+    plt.tight_layout()
+
+    cm_png_path = (
+        RESULT_DIR /
+        f"confusion_matrix_{name}.png"
+    )
+
+    plt.savefig(
+        cm_png_path,
+        dpi=300
+    )
+
+    plt.close()
 
 
 # ============================================================
-# RESULTS DATAFRAME
+# RESULTS TABLE
 # ============================================================
 
-results_df = pd.DataFrame(results)
+results_df = pd.DataFrame(
+    results
+)
 
+
+# Sort by test accuracy
 results_df = results_df.sort_values(
     by="Test Accuracy",
     ascending=False
-).reset_index(drop=True)
-
-
-# ============================================================
-# SAVE RESULTS
-# ============================================================
-
-results_path = (
-    RESULT_DIR /
-    "classifier_comparison.csv"
 )
 
-results_df.to_csv(
-    results_path,
-    index=False
-)
-
-
-# ============================================================
-# PRINT FINAL RESULTS
-# ============================================================
 
 print()
-print("=" * 70)
-print("FINAL RESULTS")
-print("=" * 70)
+print("=" * 90)
+print("FINAL CLASSIFICATION RESULTS")
+print("=" * 90)
 
 print(
     results_df.to_string(
@@ -647,9 +693,24 @@ print(
     )
 )
 
-print()
-print(
-    f"Results saved to:\n{results_path}"
+
+# ============================================================
+# SAVE RESULTS
+# ============================================================
+
+RESULT_DIR.mkdir(
+    parents=True,
+    exist_ok=True
+)
+
+results_path = (
+    RESULT_DIR /
+    "classification_results.csv"
+)
+
+results_df.to_csv(
+    results_path,
+    index=False
 )
 
 
@@ -707,65 +768,14 @@ test_page_metadata.to_csv(
 
 
 # ============================================================
-# CONFUSION MATRIX FOR BEST CLASSIFIER
-# ============================================================
-
-best_classifier_name = results_df.iloc[0]["Classifier"]
-
-best_predictions = all_predictions[
-    best_classifier_name
-]
-
-cm = confusion_matrix(
-    y_test_pages,
-    best_predictions
-)
-
-plt.figure(
-    figsize=(12, 10)
-)
-
-plt.imshow(cm)
-
-plt.title(
-    f"{MODEL_NAME} - "
-    f"{best_classifier_name} "
-    f"Confusion Matrix"
-)
-
-plt.xlabel("Predicted Writer")
-
-plt.ylabel("True Writer")
-
-plt.colorbar()
-
-plt.tight_layout()
-
-plt.savefig(
-    RESULT_DIR / "confusion_matrix_best.png",
-    dpi=300
-)
-
-plt.close()
-
-
-# ============================================================
-# COMPLETE
+# COMPLETION
 # ============================================================
 
 print()
 print("=" * 70)
-print("CLASSIFICATION COMPLETE")
+print("CLASSICAL ML CLASSIFICATION COMPLETED")
 print("=" * 70)
 
 print(
-    f"Best classifier: "
-    f"{best_classifier_name}"
+    f"Results saved to: {RESULT_DIR}"
 )
-
-print(
-    f"Best test accuracy: "
-    f"{results_df.iloc[0]['Test Accuracy']:.4f}"
-)
-
-print("=" * 70)
