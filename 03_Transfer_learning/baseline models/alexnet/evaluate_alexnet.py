@@ -1,5 +1,6 @@
 import os
 import pandas as pd
+import numpy as np
 import torch
 import torch.nn as nn
 
@@ -27,7 +28,10 @@ CSV_PATH = os.path.join(
 )
 
 # Keep this consistent with where train_alexnet.py saves its checkpoint
-MODEL_PATH = "alexnet_writer_classifier.pth"
+MODEL_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "alexnet_writer_classifier.pth"
+)
 
 BATCH_SIZE = 16
 MODEL_NAME = "AlexNet"
@@ -207,18 +211,12 @@ model.eval()
 
 
 
-# TEST
 
+# ==========================================
+# TEST - COLLECT PATCH PROBABILITIES
+# ==========================================
 
-criterion = nn.CrossEntropyLoss()
-
-all_predictions = []
-all_labels = []
-
-running_loss = 0.0
-
-total = 0
-
+all_probabilities = []
 
 with torch.no_grad():
 
@@ -226,127 +224,153 @@ with torch.no_grad():
 
         images = images.to(device)
 
-        labels = labels.to(device)
-
         outputs = model(images)
 
-        loss = criterion(
-            outputs,
-            labels
+        probabilities = torch.softmax(outputs, dim=1)
+
+        all_probabilities.extend(
+            probabilities.cpu().numpy()
         )
 
-        running_loss += (
-            loss.item() * images.size(0)
-        )
 
-        _, predictions = torch.max(
-            outputs,
-            1
-        )
+# ==========================================
+# PAGE-LEVEL EVALUATION
+# ==========================================
 
-        all_predictions.extend(
-            predictions.cpu().numpy()
-        )
+print("\n========== PAGE-LEVEL EVALUATION ==========")
 
-        all_labels.extend(
-            labels.cpu().numpy()
-        )
+# Align metadata with patch predictions
+page_eval_df = test_df.reset_index(drop=True).copy()
 
-        total += labels.size(0)
+probability_array = np.asarray(all_probabilities)
+
+page_predictions = []
+page_labels = []
+
+# Group patches belonging to the same page
+for (writer, page), group in page_eval_df.groupby(
+    ["writer", "page"], sort=False
+):
+
+    patch_indices = group.index.to_numpy()
+
+    # Average probabilities of all patches in the page
+    mean_probabilities = probability_array[
+        patch_indices
+    ].mean(axis=0)
+
+    # Predicted writer
+    predicted_writer = np.argmax(mean_probabilities)
+
+    # Actual writer
+    actual_writer = writer_to_idx[writer]
+
+    page_predictions.append(predicted_writer)
+    page_labels.append(actual_writer)
 
 
+# ==========================================
+# PAGE-LEVEL METRICS
+# ==========================================
 
-
-# METRICS
-
-test_loss = running_loss / total
-
-test_accuracy = accuracy_score(
-    all_labels, all_predictions
+page_accuracy = accuracy_score(
+    page_labels, page_predictions
 )
 
-precision_macro = precision_score(
-    all_labels, all_predictions,
+page_precision_macro = precision_score(
+    page_labels, page_predictions,
+    labels=list(range(NUM_CLASSES)),
     average="macro", zero_division=0
 )
-recall_macro = recall_score(
-    all_labels, all_predictions,
+
+page_recall_macro = recall_score(
+    page_labels, page_predictions,
+    labels=list(range(NUM_CLASSES)),
     average="macro", zero_division=0
 )
-f1_macro = f1_score(
-    all_labels, all_predictions,
+
+page_f1_macro = f1_score(
+    page_labels, page_predictions,
+    labels=list(range(NUM_CLASSES)),
     average="macro", zero_division=0
 )
 
-precision_weighted = precision_score(
-    all_labels, all_predictions,
-    average="weighted", zero_division=0
-)
-recall_weighted = recall_score(
-    all_labels, all_predictions,
-    average="weighted", zero_division=0
-)
-f1_weighted = f1_score(
-    all_labels, all_predictions,
+page_precision_weighted = precision_score(
+    page_labels, page_predictions,
+    labels=list(range(NUM_CLASSES)),
     average="weighted", zero_division=0
 )
 
-print("\n========== TEST RESULTS ==========")
-print(f"Test Loss          : {test_loss:.4f}")
-print(f"Accuracy           : {test_accuracy:.4f}")
-print(f"Macro Precision    : {precision_macro:.4f}")
-print(f"Macro Recall       : {recall_macro:.4f}")
-print(f"Macro F1-score     : {f1_macro:.4f}")
-print(f"Weighted Precision : {precision_weighted:.4f}")
-print(f"Weighted Recall    : {recall_weighted:.4f}")
-print(f"Weighted F1-score  : {f1_weighted:.4f}")
+page_recall_weighted = recall_score(
+    page_labels, page_predictions,
+    labels=list(range(NUM_CLASSES)),
+    average="weighted", zero_division=0
+)
 
-# CLASSIFICATION REPORT CSV
+page_f1_weighted = f1_score(
+    page_labels, page_predictions,
+    labels=list(range(NUM_CLASSES)),
+    average="weighted", zero_division=0
+)
+
+
+print("\n========== PAGE-LEVEL RESULTS ==========")
+
+print("Total test pages:", len(page_labels))
+print(f"Accuracy           : {page_accuracy:.4f}")
+print(f"Macro Precision    : {page_precision_macro:.4f}")
+print(f"Macro Recall       : {page_recall_macro:.4f}")
+print(f"Macro F1-score     : {page_f1_macro:.4f}")
+print(f"Weighted Precision : {page_precision_weighted:.4f}")
+print(f"Weighted Recall    : {page_recall_weighted:.4f}")
+print(f"Weighted F1-score  : {page_f1_weighted:.4f}")
+
+
+# ==========================================
+# PAGE-LEVEL CLASSIFICATION REPORT
+# ==========================================
+
+PAGE_REPORT_CSV = os.path.join(
+    OUTPUT_DIR, "alexnet_page_classification_report.csv"
+)
 
 target_names = [
     idx_to_writer[i] for i in range(NUM_CLASSES)
 ]
 
-report = classification_report(
-    all_labels,
-    all_predictions,
+page_report = classification_report(
+    page_labels,
+    page_predictions,
     labels=list(range(NUM_CLASSES)),
     target_names=target_names,
     output_dict=True,
     zero_division=0
 )
 
-report_df = pd.DataFrame(report).transpose()
-report_df.index.name = "class_or_average"
-report_df.to_csv(CLASS_REPORT_CSV)
+page_report_df = pd.DataFrame(page_report).transpose()
+page_report_df.index.name = "class_or_average"
 
-# CONFUSION MATRIX CSV
+page_report_df.to_csv(PAGE_REPORT_CSV)
 
-cm = confusion_matrix(
-    all_labels,
-    all_predictions,
-    labels=list(range(NUM_CLASSES))
+
+# ==========================================
+# PAGE-LEVEL CONFUSION MATRIX
+# ==========================================
+
+PAGE_CONFUSION_MATRIX_PNG = os.path.join(
+    OUTPUT_DIR, "alexnet_page_confusion_matrix.png"
 )
 
-cm_df = pd.DataFrame(
-    cm,
-    index=[f"Actual_{name}" for name in target_names],
-    columns=[f"Predicted_{name}" for name in target_names]
-)
-
-
-# CONFUSION MATRIX PLOT
-
-cm = confusion_matrix(
-    all_labels,
-    all_predictions,
+page_cm = confusion_matrix(
+    page_labels,
+    page_predictions,
     labels=list(range(NUM_CLASSES))
 )
 
 plt.figure(figsize=(16, 14))
 
 sns.heatmap(
-    cm,
+    page_cm,
     annot=True,
     fmt="d",
     cmap="Blues",
@@ -356,11 +380,12 @@ sns.heatmap(
 
 plt.xlabel("Predicted Writer")
 plt.ylabel("Actual Writer")
-plt.title(f"{MODEL_NAME} Writer Classification Confusion Matrix")
+plt.title("AlexNet Page-Level Confusion Matrix")
+
 plt.tight_layout()
 
 plt.savefig(
-    CONFUSION_MATRIX_PNG,
+    PAGE_CONFUSION_MATRIX_PNG,
     dpi=300,
     bbox_inches="tight"
 )
@@ -369,32 +394,32 @@ plt.show()
 plt.close()
 
 
-# SUMMARY METRICS CSV
+# ==========================================
+# PAGE-LEVEL SUMMARY CSV
+# ==========================================
 
-summary = pd.DataFrame([{
+PAGE_SUMMARY_CSV = os.path.join(
+    OUTPUT_DIR, "alexnet_page_metrics_summary.csv"
+)
+
+page_summary = pd.DataFrame([{
     "model": MODEL_NAME,
-    "test_images": total,
-    "test_loss": test_loss,
-    "accuracy": test_accuracy,
-    "precision_macro": precision_macro,
-    "recall_macro": recall_macro,
-    "f1_macro": f1_macro,
-    "precision_weighted": precision_weighted,
-    "recall_weighted": recall_weighted,
-    "f1_weighted": f1_weighted
+    "test_pages": len(page_labels),
+    "accuracy": page_accuracy,
+    "precision_macro": page_precision_macro,
+    "recall_macro": page_recall_macro,
+    "f1_macro": page_f1_macro,
+    "precision_weighted": page_precision_weighted,
+    "recall_weighted": page_recall_weighted,
+    "f1_weighted": page_f1_weighted
 }])
 
-# Append results so multiple models can be compared
-if os.path.exists(SUMMARY_CSV):
-    previous = pd.read_csv(SUMMARY_CSV)
-    summary = pd.concat(
-        [previous, summary],
-        ignore_index=True
-    )
+page_summary.to_csv(
+    PAGE_SUMMARY_CSV,
+    index=False
+)
 
-summary.to_csv(SUMMARY_CSV, index=False)
-
-print("\nCSV files saved successfully:")
-print("Summary metrics CSV:", SUMMARY_CSV)
-print("Classification report CSV:", CLASS_REPORT_CSV)
-print("Confusion matrix image:", CONFUSION_MATRIX_PNG)
+print("\nPage-level results saved:")
+print("Classification report:", PAGE_REPORT_CSV)
+print("Confusion matrix:", PAGE_CONFUSION_MATRIX_PNG)
+print("Summary:", PAGE_SUMMARY_CSV)

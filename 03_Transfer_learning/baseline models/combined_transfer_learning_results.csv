@@ -1,0 +1,5 @@
+model,test_pages,accuracy,precision_macro,recall_macro,f1_macro,precision_weighted,recall_weighted,f1_weighted
+AlexNet,40,0.8,0.74375,0.8,0.76,0.74375,0.8,0.76
+EfficientNet-B0,40,0.7,0.6083333333333334,0.7,0.6375,0.6083333333333334,0.7,0.6375
+MobileNetV2,40,0.775,0.7,0.775,0.725,0.7,0.775,0.725
+ResNet50,40,0.75,0.6375,0.75,0.675,0.6375,0.75,0.675
