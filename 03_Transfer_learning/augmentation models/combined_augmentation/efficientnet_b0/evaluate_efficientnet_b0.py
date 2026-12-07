@@ -2,9 +2,11 @@
 # ============================================================
 # EFFICIENTNET-B0 - COMBINED AUGMENTATION EVALUATION
 # Original, unaugmented test images
+# PAGE-LEVEL EVALUATION
 # ============================================================
 
 import os
+import numpy as np
 import pandas as pd
 import torch
 import torch.nn as nn
@@ -23,7 +25,6 @@ from sklearn.metrics import (
     recall_score,
     f1_score
 )
-
 
 # ============================================================
 # SETTINGS
@@ -44,22 +45,22 @@ CSV_PATH = os.path.join(
 )
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-
+HERE = os.path.dirname(os.path.abspath(__file__))
 OUTPUT_DIR = os.path.join(SCRIPT_DIR, "output")
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
 MODEL_PATH = os.path.join(
-    OUTPUT_DIR, "efficientnet_b0_combined_augmented.pth"
+    HERE, "efficientnet_b0_combined_augmented.pth"
 )
 
 BATCH_SIZE = 16
+MODEL_NAME = "EfficientNet-B0"
 
 device = torch.device(
     "cuda" if torch.cuda.is_available() else "cpu"
 )
 
 print("Device:", device)
-
 
 # ============================================================
 # CHECK CHECKPOINT
@@ -70,7 +71,6 @@ if not os.path.isfile(MODEL_PATH):
         f"Model checkpoint not found: {MODEL_PATH}. "
         "Run train.py first."
     )
-
 
 # ============================================================
 # LOAD METADATA
@@ -89,10 +89,13 @@ df["filepath"] = df["patch_path"].apply(
 df = df[df["filepath"].apply(os.path.isfile)].copy()
 
 test_df = df[df["split"] == "test"].copy()
+test_df = test_df.reset_index(drop=True)
 
 if test_df.empty:
     raise ValueError("No test images found.")
 
+print("Total saved patches:", len(df))
+print("Test patches:", len(test_df))
 
 # ============================================================
 # LOAD CHECKPOINT
@@ -117,7 +120,6 @@ print("Number of writers:", NUM_CLASSES)
 print("Test patches:", len(test_df))
 print("Best epoch:", checkpoint["best_epoch"])
 
-
 # ============================================================
 # TEST TRANSFORM
 # ============================================================
@@ -130,7 +132,6 @@ test_transform = transforms.Compose([
         std=[0.229, 0.224, 0.225]
     )
 ])
-
 
 # ============================================================
 # DATASET
@@ -149,9 +150,8 @@ class WriterDataset(Dataset):
 
         row = self.df.iloc[index]
 
-        image = Image.open(
-            row["filepath"]
-        ).convert("RGB")
+        with Image.open(row["filepath"]) as img:
+            image = img.convert("RGB")
 
         image = self.transform(image)
 
@@ -174,7 +174,6 @@ test_loader = DataLoader(
     num_workers=0
 )
 
-
 # ============================================================
 # LOAD EFFICIENTNET-B0
 # ============================================================
@@ -195,52 +194,65 @@ model.load_state_dict(
 model = model.to(device)
 model.eval()
 
-
 # ============================================================
-# TESTING
+# PAGE-LEVEL TESTING
 # ============================================================
 
-criterion = nn.CrossEntropyLoss()
-
-all_predictions = []
-all_labels = []
-
-running_loss = 0.0
-total = 0
+all_probabilities = []
 
 with torch.no_grad():
 
     for images, labels in test_loader:
 
         images = images.to(device)
-        labels = labels.to(device)
 
         outputs = model(images)
 
-        loss = criterion(outputs, labels)
+        probabilities = torch.softmax(outputs, dim=1)
 
-        running_loss += (
-            loss.item() * images.size(0)
+        all_probabilities.extend(
+            probabilities.cpu().numpy()
         )
 
-        _, predictions = torch.max(outputs, 1)
+all_probabilities = np.array(all_probabilities)
 
-        all_predictions.extend(
-            predictions.cpu().numpy()
-        )
-
-        all_labels.extend(
-            labels.cpu().numpy()
-        )
-
-        total += labels.size(0)
-
+if len(all_probabilities) != len(test_df):
+    raise ValueError(
+        "Prediction count does not match test dataframe."
+    )
 
 # ============================================================
-# METRICS
+# AVERAGE PATCH PROBABILITIES PER PAGE
 # ============================================================
 
-test_loss = running_loss / total
+page_predictions = []
+page_labels = []
+
+for (writer, page), group in test_df.groupby(
+    ["writer", "page"], sort=False
+):
+
+    patch_indices = group.index.to_numpy()
+
+    page_probabilities = all_probabilities[
+        patch_indices
+    ].mean(axis=0)
+
+    predicted_writer = np.argmax(page_probabilities)
+
+    actual_writer = writer_to_idx[writer]
+
+    page_predictions.append(predicted_writer)
+    page_labels.append(actual_writer)
+
+all_predictions = np.array(page_predictions)
+all_labels = np.array(page_labels)
+
+total = len(all_labels)
+
+# ============================================================
+# PAGE-LEVEL METRICS
+# ============================================================
 
 test_accuracy = accuracy_score(
     all_labels, all_predictions
@@ -276,14 +288,13 @@ f1_weighted = f1_score(
     average="weighted", zero_division=0
 )
 
-
 # ============================================================
 # PRINT RESULTS
 # ============================================================
 
-print("\n========== EFFICIENTNET-B0 TEST RESULTS ==========")
+print("\n========== EFFICIENTNET-B0 PAGE-LEVEL TEST RESULTS ==========")
 
-print(f"Test Loss          : {test_loss:.4f}")
+print("Test pages         :", total)
 print(f"Accuracy           : {test_accuracy:.4f}")
 print(f"Macro Precision    : {precision_macro:.4f}")
 print(f"Macro Recall       : {recall_macro:.4f}")
@@ -291,7 +302,6 @@ print(f"Macro F1-score     : {f1_macro:.4f}")
 print(f"Weighted Precision : {precision_weighted:.4f}")
 print(f"Weighted Recall    : {recall_weighted:.4f}")
 print(f"Weighted F1-score  : {f1_weighted:.4f}")
-
 
 # ============================================================
 # CLASSIFICATION REPORT
@@ -336,8 +346,10 @@ report_txt_path = os.path.join(
 )
 
 with open(report_txt_path, "w", encoding="utf-8") as f:
+    f.write(f"Model: {MODEL_NAME}\n")
+    f.write("Experiment: Combined_Augmentation\n")
+    f.write("Evaluation Level: Page-level\n\n")
     f.write(report_text)
-
 
 # ============================================================
 # CONFUSION MATRIX
@@ -362,7 +374,6 @@ cm_df.to_csv(
     )
 )
 
-
 # ============================================================
 # CONFUSION MATRIX GRAPH
 # ============================================================
@@ -382,7 +393,7 @@ plt.xlabel("Predicted Writer")
 plt.ylabel("Actual Writer")
 
 plt.title(
-    "EfficientNet-B0 - Combined Augmentation Confusion Matrix"
+    "EfficientNet-B0 - Combined Augmentation - Page-Level Confusion Matrix"
 )
 
 plt.tight_layout()
@@ -398,19 +409,16 @@ plt.savefig(
     bbox_inches="tight"
 )
 
-plt.show()
 plt.close()
-
 
 # ============================================================
 # SUMMARY CSV
 # ============================================================
 
 summary = pd.DataFrame([{
-    "model": "EfficientNet-B0",
+    "model": MODEL_NAME,
     "experiment": "Combined_Augmentation",
-    "test_images": total,
-    "test_loss": test_loss,
+    "test_pages": total,
     "accuracy": test_accuracy,
     "precision_macro": precision_macro,
     "recall_macro": recall_macro,
@@ -427,7 +435,6 @@ summary_path = os.path.join(
 
 summary.to_csv(summary_path, index=False)
 
-
 # ============================================================
 # COMPLETION
 # ============================================================
@@ -437,3 +444,4 @@ print("Metrics summary:", summary_path)
 print("Classification report:", report_csv_path)
 print("Confusion matrix:", cm_png_path)
 print("Output folder:", OUTPUT_DIR)
+print("Evaluation level: Page-level")

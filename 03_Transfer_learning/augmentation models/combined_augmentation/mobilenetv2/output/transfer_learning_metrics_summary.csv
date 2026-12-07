@@ -1,0 +1,2 @@
+model,test_pages,test_patches,accuracy,precision_macro,recall_macro,f1_macro,precision_weighted,recall_weighted,f1_weighted
+MobileNetV2,40,572,0.7,0.625,0.7,0.65,0.625,0.7,0.65

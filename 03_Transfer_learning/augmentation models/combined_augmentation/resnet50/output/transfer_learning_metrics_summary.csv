@@ -1,0 +1,2 @@
+model,test_pages,test_patches,accuracy,precision_macro,recall_macro,f1_macro,precision_weighted,recall_weighted,f1_weighted
+ResNet50,40,572,0.675,0.5875,0.675,0.6166666666666666,0.5875,0.675,0.6166666666666666

@@ -1,6 +1,7 @@
 
 import os
 import pandas as pd
+import numpy as np
 import torch
 import torch.nn as nn
 
@@ -49,6 +50,7 @@ BATCH_SIZE = 16
 MODEL_NAME = "MobileNetV2"
 
 
+
 # ==========================================
 # OUTPUT DIRECTORY
 # ==========================================
@@ -59,7 +61,6 @@ OUTPUT_DIR = os.path.join(
 )
 
 os.makedirs(OUTPUT_DIR, exist_ok=True)
-
 
 SUMMARY_CSV = os.path.join(
     OUTPUT_DIR,
@@ -124,10 +125,9 @@ df = df[
 # SELECT TEST DATA
 # ==========================================
 
-# Use only the original test set
 test_df = df[
     df["split"] == "test"
-].copy()
+].copy().reset_index(drop=True)
 
 if test_df.empty:
     raise ValueError(
@@ -140,6 +140,7 @@ print("========================================")
 
 print("Total saved patches:", len(df))
 print("Test patches:", len(test_df))
+print("Test pages:", test_df["page"].nunique())
 
 
 # ==========================================
@@ -264,92 +265,123 @@ model.eval()
 
 
 # ==========================================
-# TEST
+# TEST - PATCH PROBABILITIES
 # ==========================================
 
-criterion = nn.CrossEntropyLoss()
-
-all_predictions = []
+all_probabilities = []
 all_labels = []
-
-running_loss = 0.0
-total = 0
 
 with torch.no_grad():
 
     for images, labels in test_loader:
 
         images = images.to(device)
-        labels = labels.to(device)
 
         outputs = model(images)
 
-        loss = criterion(outputs, labels)
+        probabilities = torch.softmax(
+            outputs,
+            dim=1
+        )
 
-        running_loss += loss.item() * images.size(0)
-
-        _, predictions = torch.max(outputs, 1)
-
-        all_predictions.extend(
-            predictions.cpu().numpy()
+        all_probabilities.extend(
+            probabilities.cpu().numpy()
         )
 
         all_labels.extend(
-            labels.cpu().numpy()
+            labels.numpy()
         )
 
-        total += labels.size(0)
+
+all_probabilities = np.array(all_probabilities)
+all_labels = np.array(all_labels)
 
 
 # ==========================================
-# METRICS
+# PAGE-LEVEL PREDICTIONS
 # ==========================================
 
-test_loss = running_loss / total
+page_predictions = []
+page_labels = []
+
+for (writer, page), group in test_df.groupby(
+    ["writer", "page"],
+    sort=False
+):
+
+    # Get patch indices belonging to this page
+    patch_indices = group.index.to_numpy()
+
+    # Average patch probabilities for the page
+    page_probabilities = np.mean(
+        all_probabilities[patch_indices],
+        axis=0
+    )
+
+    # Predict writer for the complete page
+    predicted_label = np.argmax(
+        page_probabilities
+    )
+
+    actual_label = writer_to_idx[writer]
+
+    page_predictions.append(predicted_label)
+    page_labels.append(actual_label)
+
+
+page_predictions = np.array(page_predictions)
+page_labels = np.array(page_labels)
+
+total_pages = len(page_labels)
+
+
+# ==========================================
+# PAGE-LEVEL METRICS
+# ==========================================
 
 test_accuracy = accuracy_score(
-    all_labels,
-    all_predictions
+    page_labels,
+    page_predictions
 )
 
 precision_macro = precision_score(
-    all_labels,
-    all_predictions,
+    page_labels,
+    page_predictions,
     average="macro",
     zero_division=0
 )
 
 recall_macro = recall_score(
-    all_labels,
-    all_predictions,
+    page_labels,
+    page_predictions,
     average="macro",
     zero_division=0
 )
 
 f1_macro = f1_score(
-    all_labels,
-    all_predictions,
+    page_labels,
+    page_predictions,
     average="macro",
     zero_division=0
 )
 
 precision_weighted = precision_score(
-    all_labels,
-    all_predictions,
+    page_labels,
+    page_predictions,
     average="weighted",
     zero_division=0
 )
 
 recall_weighted = recall_score(
-    all_labels,
-    all_predictions,
+    page_labels,
+    page_predictions,
     average="weighted",
     zero_division=0
 )
 
 f1_weighted = f1_score(
-    all_labels,
-    all_predictions,
+    page_labels,
+    page_predictions,
     average="weighted",
     zero_division=0
 )
@@ -360,10 +392,12 @@ f1_weighted = f1_score(
 # ==========================================
 
 print("\n========================================")
-print("MOBILENETV2 TEST RESULTS")
+print("MOBILENETV2 PAGE-LEVEL TEST RESULTS")
 print("========================================")
 
-print(f"Test Loss          : {test_loss:.4f}")
+print("Test patches:", len(test_df))
+print("Test pages:", total_pages)
+
 print(f"Accuracy           : {test_accuracy:.4f}")
 print(f"Macro Precision    : {precision_macro:.4f}")
 print(f"Macro Recall       : {recall_macro:.4f}")
@@ -383,15 +417,15 @@ target_names = [
 ]
 
 report_text = classification_report(
-    all_labels,
-    all_predictions,
+    page_labels,
+    page_predictions,
     labels=list(range(NUM_CLASSES)),
     target_names=target_names,
     zero_division=0
 )
 
 print("\n========================================")
-print("CLASSIFICATION REPORT")
+print("PAGE-LEVEL CLASSIFICATION REPORT")
 print("========================================")
 
 print(report_text)
@@ -402,8 +436,8 @@ with open(CLASS_REPORT_TXT, "w") as file:
 
 # Save classification report as CSV
 report = classification_report(
-    all_labels,
-    all_predictions,
+    page_labels,
+    page_predictions,
     labels=list(range(NUM_CLASSES)),
     target_names=target_names,
     output_dict=True,
@@ -424,8 +458,8 @@ report_df.to_csv(
 # ==========================================
 
 cm = confusion_matrix(
-    all_labels,
-    all_predictions,
+    page_labels,
+    page_predictions,
     labels=list(range(NUM_CLASSES))
 )
 
@@ -485,8 +519,8 @@ plt.close()
 
 summary = pd.DataFrame([{
     "model": MODEL_NAME,
-    "test_images": total,
-    "test_loss": test_loss,
+    "test_pages": total_pages,
+    "test_patches": len(test_df),
     "accuracy": test_accuracy,
     "precision_macro": precision_macro,
     "recall_macro": recall_macro,
