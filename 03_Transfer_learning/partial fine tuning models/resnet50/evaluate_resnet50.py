@@ -5,7 +5,7 @@ import torch
 import torch.nn as nn
 import matplotlib.pyplot as plt
 import seaborn as sns
-
+import numpy as np
 from PIL import Image
 from torch.utils.data import Dataset, DataLoader
 from torchvision import models, transforms
@@ -214,102 +214,116 @@ model.eval()
 
 
 # ==========================================
-# TEST
+# PAGE-LEVEL EVALUATION
 # ==========================================
 
-criterion = nn.CrossEntropyLoss()
+all_probabilities = []
 
-all_predictions = []
-all_labels = []
-
-running_loss = 0.0
-total = 0
+model.eval()
 
 with torch.no_grad():
 
     for images, labels in test_loader:
 
         images = images.to(device)
-        labels = labels.to(device)
 
         outputs = model(images)
 
-        loss = criterion(outputs, labels)
+        probabilities = torch.softmax(outputs, dim=1)
 
-        running_loss += (
-            loss.item() * images.size(0)
+        all_probabilities.extend(
+            probabilities.cpu().numpy()
         )
 
-        _, predictions = torch.max(outputs, 1)
 
-        all_predictions.extend(
-            predictions.cpu().numpy()
-        )
+all_probabilities = np.array(all_probabilities)
 
-        all_labels.extend(
-            labels.cpu().numpy()
-        )
+# Reset index to match DataLoader order
+test_df = test_df.reset_index(drop=True)
 
-        total += labels.size(0)
+page_predictions = []
+page_labels = []
+
+# Average patch probabilities for each page
+for (writer, page), group_indices in test_df.groupby(
+    ["writer", "page"],
+    sort=False
+).groups.items():
+
+    page_probabilities = all_probabilities[
+        list(group_indices)
+    ]
+
+    average_probabilities = np.mean(
+        page_probabilities,
+        axis=0
+    )
+
+    predicted_writer = np.argmax(
+        average_probabilities
+    )
+
+    actual_writer = writer_to_idx[writer]
+
+    page_predictions.append(predicted_writer)
+    page_labels.append(actual_writer)
 
 
 # ==========================================
 # METRICS
 # ==========================================
 
-test_loss = running_loss / total
-
 test_accuracy = accuracy_score(
-    all_labels,
-    all_predictions
+    page_labels,
+    page_predictions
 )
 
 precision_macro = precision_score(
-    all_labels,
-    all_predictions,
+    page_labels,
+    page_predictions,
     average="macro",
     zero_division=0
 )
 
 recall_macro = recall_score(
-    all_labels,
-    all_predictions,
+    page_labels,
+    page_predictions,
     average="macro",
     zero_division=0
 )
 
 f1_macro = f1_score(
-    all_labels,
-    all_predictions,
+    page_labels,
+    page_predictions,
     average="macro",
     zero_division=0
 )
 
 precision_weighted = precision_score(
-    all_labels,
-    all_predictions,
+    page_labels,
+    page_predictions,
     average="weighted",
     zero_division=0
 )
 
 recall_weighted = recall_score(
-    all_labels,
-    all_predictions,
+    page_labels,
+    page_predictions,
     average="weighted",
     zero_division=0
 )
 
 f1_weighted = f1_score(
-    all_labels,
-    all_predictions,
+    page_labels,
+    page_predictions,
     average="weighted",
     zero_division=0
 )
 
 
-print("\n========== PARTIAL FINE-TUNING TEST RESULTS ==========")
+print("\n========== RESNET50 PARTIAL FINE-TUNING RESULTS ==========")
 
-print(f"Test Loss          : {test_loss:.4f}")
+print("Test pages         :", len(page_labels))
 print(f"Accuracy           : {test_accuracy:.4f}")
 print(f"Macro Precision    : {precision_macro:.4f}")
 print(f"Macro Recall       : {recall_macro:.4f}")
@@ -329,8 +343,8 @@ target_names = [
 ]
 
 report = classification_report(
-    all_labels,
-    all_predictions,
+    page_labels,
+    page_predictions,
     labels=list(range(NUM_CLASSES)),
     target_names=target_names,
     output_dict=True,
@@ -349,8 +363,8 @@ report_df.to_csv(CLASS_REPORT_CSV)
 # ==========================================
 
 cm = confusion_matrix(
-    all_labels,
-    all_predictions,
+    page_labels,
+    page_predictions,
     labels=list(range(NUM_CLASSES))
 )
 
@@ -392,9 +406,7 @@ summary = pd.DataFrame([{
 
     "model": MODEL_NAME,
 
-    "test_images": total,
-
-    "test_loss": test_loss,
+    "test_pages": len(page_labels),
 
     "accuracy": test_accuracy,
 
@@ -413,15 +425,20 @@ summary = pd.DataFrame([{
 }])
 
 
-# Append results without deleting previous models
+# Replace existing result for this model, preserve others
 if os.path.exists(SUMMARY_CSV):
 
     previous = pd.read_csv(SUMMARY_CSV)
+
+    previous = previous[
+        previous["model"] != MODEL_NAME
+    ]
 
     summary = pd.concat(
         [previous, summary],
         ignore_index=True
     )
+
 
 summary.to_csv(
     SUMMARY_CSV,

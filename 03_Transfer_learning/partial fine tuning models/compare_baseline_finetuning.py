@@ -32,7 +32,18 @@ models = {
 
 def get_accuracy(model_folder):
 
-    output_folder = model_folder / "output"
+    # Find the output folder regardless of its name
+    output_folders = [
+        folder for folder in model_folder.iterdir()
+        if folder.is_dir() and folder.name.startswith("output")
+    ]
+
+    if not output_folders:
+        raise FileNotFoundError(
+            f"No output folder found in: {model_folder}"
+        )
+
+    output_folder = output_folders[0]
 
     # Find the evaluation summary CSV
     csv_files = list(
@@ -44,7 +55,6 @@ def get_accuracy(model_folder):
             f"No metrics summary CSV found in: {output_folder}"
         )
 
-    # Use the most recently modified summary file
     csv_path = max(csv_files, key=lambda p: p.stat().st_mtime)
 
     df = pd.read_csv(csv_path)
@@ -57,10 +67,8 @@ def get_accuracy(model_folder):
     if df.empty:
         raise ValueError(f"The CSV is empty: {csv_path}")
 
-    # Get the latest evaluation result
     accuracy = float(df.iloc[-1]["accuracy"])
 
-    # Convert decimal accuracy to percentage if necessary
     if accuracy <= 1:
         accuracy *= 100
 
@@ -68,7 +76,6 @@ def get_accuracy(model_folder):
     print(f"Accuracy: {accuracy:.2f}%\n")
 
     return accuracy
-
 
 # --------------------------------------------------
 # EXTRACT BASELINE AND FINE-TUNING ACCURACIES

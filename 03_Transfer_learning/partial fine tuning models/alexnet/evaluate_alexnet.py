@@ -5,7 +5,7 @@ import torch
 import torch.nn as nn
 import matplotlib.pyplot as plt
 import seaborn as sns
-
+import numpy as np
 from PIL import Image
 from torch.utils.data import Dataset, DataLoader
 from torchvision import models, transforms
@@ -210,100 +210,122 @@ model = model.to(device)
 model.eval()
 
 
+
 # ==========================================
-# TEST
+# PAGE-LEVEL EVALUATION
 # ==========================================
 
-criterion = nn.CrossEntropyLoss()
+all_probabilities = []
 
-all_predictions = []
-all_labels = []
-
-running_loss = 0.0
-total = 0
+model.eval()
 
 with torch.no_grad():
 
     for images, labels in test_loader:
 
         images = images.to(device)
-        labels = labels.to(device)
 
         outputs = model(images)
 
-        loss = criterion(outputs, labels)
+        probabilities = torch.softmax(outputs, dim=1)
 
-        running_loss += loss.item() * images.size(0)
-
-        _, predictions = torch.max(outputs, 1)
-
-        all_predictions.extend(
-            predictions.cpu().numpy()
+        all_probabilities.extend(
+            probabilities.cpu().numpy()
         )
 
-        all_labels.extend(
-            labels.cpu().numpy()
-        )
 
-        total += labels.size(0)
+# ==========================================
+# AVERAGE PATCH PROBABILITIES PER PAGE
+# ==========================================
+
+all_probabilities = np.array(all_probabilities)
+
+test_df = test_df.reset_index(drop=True)
+
+page_predictions = []
+page_labels = []
+
+for (writer, page), group_indices in test_df.groupby(
+    ["writer", "page"], sort=False
+).groups.items():
+
+    # Get probabilities for all patches belonging to this page
+    page_probabilities = all_probabilities[
+        list(group_indices)
+    ]
+
+    # Average patch probabilities
+    average_probabilities = np.mean(
+        page_probabilities,
+        axis=0
+    )
+
+    # Predict writer for the complete page
+    predicted_writer = np.argmax(average_probabilities)
+
+    actual_writer = writer_to_idx[writer]
+
+    page_predictions.append(predicted_writer)
+    page_labels.append(actual_writer)
 
 
 # ==========================================
 # METRICS
 # ==========================================
 
-test_loss = running_loss / total
-
 test_accuracy = accuracy_score(
-    all_labels, all_predictions
+    page_labels,
+    page_predictions
 )
 
 precision_macro = precision_score(
-    all_labels,
-    all_predictions,
+    page_labels,
+    page_predictions,
     average="macro",
     zero_division=0
 )
 
 recall_macro = recall_score(
-    all_labels,
-    all_predictions,
+    page_labels,
+    page_predictions,
     average="macro",
     zero_division=0
 )
 
 f1_macro = f1_score(
-    all_labels,
-    all_predictions,
+    page_labels,
+    page_predictions,
     average="macro",
     zero_division=0
 )
 
 precision_weighted = precision_score(
-    all_labels,
-    all_predictions,
+    page_labels,
+    page_predictions,
     average="weighted",
     zero_division=0
 )
 
 recall_weighted = recall_score(
-    all_labels,
-    all_predictions,
+    page_labels,
+    page_predictions,
     average="weighted",
     zero_division=0
 )
 
 f1_weighted = f1_score(
-    all_labels,
-    all_predictions,
+    page_labels,
+    page_predictions,
     average="weighted",
     zero_division=0
 )
 
+test_pages = len(page_labels)
 
-print("\n========== PARTIAL FINE-TUNING TEST RESULTS ==========")
 
-print(f"Test Loss          : {test_loss:.4f}")
+print("\n========== ALEXNET PARTIAL FINE-TUNING PAGE-LEVEL RESULTS ==========")
+
+print(f"Test Pages         : {test_pages}")
 print(f"Accuracy           : {test_accuracy:.4f}")
 print(f"Macro Precision    : {precision_macro:.4f}")
 print(f"Macro Recall       : {recall_macro:.4f}")
@@ -323,8 +345,8 @@ target_names = [
 ]
 
 report = classification_report(
-    all_labels,
-    all_predictions,
+    page_labels,
+    page_predictions,
     labels=list(range(NUM_CLASSES)),
     target_names=target_names,
     output_dict=True,
@@ -343,8 +365,8 @@ report_df.to_csv(CLASS_REPORT_CSV)
 # ==========================================
 
 cm = confusion_matrix(
-    all_labels,
-    all_predictions,
+    page_labels,
+    page_predictions,
     labels=list(range(NUM_CLASSES))
 )
 
@@ -363,7 +385,7 @@ plt.xlabel("Predicted Writer")
 plt.ylabel("Actual Writer")
 
 plt.title(
-    "AlexNet Partial Fine-Tuning Confusion Matrix"
+    "AlexNet Partial Fine-Tuning Page-Level Confusion Matrix"
 )
 
 plt.tight_layout()
@@ -386,9 +408,7 @@ summary = pd.DataFrame([{
 
     "model": MODEL_NAME,
 
-    "test_images": total,
-
-    "test_loss": test_loss,
+    "test_pages": test_pages,
 
     "accuracy": test_accuracy,
 
@@ -407,15 +427,20 @@ summary = pd.DataFrame([{
 }])
 
 
-# Append without deleting previous model results
+# Replace only the current model's previous result
 if os.path.exists(SUMMARY_CSV):
 
     previous = pd.read_csv(SUMMARY_CSV)
+
+    previous = previous[
+        previous["model"] != MODEL_NAME
+    ]
 
     summary = pd.concat(
         [previous, summary],
         ignore_index=True
     )
+
 
 summary.to_csv(
     SUMMARY_CSV,
