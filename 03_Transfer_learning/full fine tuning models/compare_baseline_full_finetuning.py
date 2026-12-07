@@ -10,7 +10,7 @@ import numpy as np
 # FOLDER PATHS
 # --------------------------------------------------
 
-# Script is inside:
+# This script is inside:
 # 03_Transfer_learning/full fine tuning models/
 
 TRANSFER_DIR = Path(__file__).resolve().parent
@@ -21,26 +21,36 @@ FULL_FINETUNING_DIR = TRANSFER_DIR
 OUTPUT_DIR = TRANSFER_DIR / "comparison_output"
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
+
 # --------------------------------------------------
-# MODEL FOLDERS
+# MODEL FOLDERS AND OUTPUT FOLDER NAMES
 # --------------------------------------------------
 
 models = {
-    "AlexNet": "alexnet",
-    "EfficientNet-B0": "efficientnet_b0",
-    "MobileNetV2": "mobilenetv2",
-    "ResNet50": "resnet50"
+    "AlexNet": {
+        "folder": "alexnet",
+        "baseline_output": "output-baseline-alexnet"
+    },
+    "EfficientNet-B0": {
+        "folder": "efficientnet_b0",
+        "baseline_output": "output-efficientnet-baseline"
+    },
+    "MobileNetV2": {
+        "folder": "mobilenetv2",
+        "baseline_output": "output-mobilenet-baseline"
+    },
+    "ResNet50": {
+        "folder": "resnet50",
+        "baseline_output": "output-resnet50-baseline"
+    }
 }
 
+
 # --------------------------------------------------
-# FUNCTION TO EXTRACT ACCURACY
+# FUNCTION TO READ ACCURACY
 # --------------------------------------------------
 
-def get_accuracy(model_folder):
-
-    output_folder = model_folder / "output"
-
-    csv_path = output_folder / "transfer_learning_metrics_summary.csv"
+def get_accuracy(csv_path, model_label):
 
     if not csv_path.exists():
         raise FileNotFoundError(
@@ -55,16 +65,6 @@ def get_accuracy(model_folder):
             f"not found in {csv_path}"
         )
 
-    if df.empty:
-        raise ValueError(f"CSV is empty: {csv_path}")
-
-    return df
-
-
-def find_model_accuracy(model_folder, model_label):
-
-    df = get_accuracy(model_folder)
-
     matching_rows = df[
         df["model"].astype(str).str.fullmatch(
             model_label, case=False, na=False
@@ -73,11 +73,10 @@ def find_model_accuracy(model_folder, model_label):
 
     if matching_rows.empty:
         raise ValueError(
-            f"Result '{model_label}' not found in "
-            f"{model_folder / 'output'}"
+            f"Result '{model_label}' not found in {csv_path}\n"
+            f"Available model labels: {df['model'].tolist()}"
         )
 
-    # Get the latest matching evaluation
     accuracy = float(matching_rows.iloc[-1]["accuracy"])
 
     # Convert decimal accuracy to percentage
@@ -88,26 +87,52 @@ def find_model_accuracy(model_folder, model_label):
 
 
 # --------------------------------------------------
-# EXTRACT BASELINE AND FULL FT ACCURACIES
+# EXTRACT BASELINE AND FULL FINE-TUNING ACCURACIES
 # --------------------------------------------------
 
 baseline_accuracies = []
 full_finetuning_accuracies = []
 
-for model_name, folder_name in models.items():
+for model_name, details in models.items():
 
     print(f"\nProcessing {model_name}...")
 
-    baseline_folder = BASELINE_DIR / folder_name
-    full_folder = FULL_FINETUNING_DIR / folder_name
+    model_folder = details["folder"]
 
-    baseline_accuracy = find_model_accuracy(
-        baseline_folder,
+    # Baseline output folder
+    baseline_folder = (
+        BASELINE_DIR /
+        model_folder /
+        details["baseline_output"]
+    )
+
+    # Full fine-tuning output folder
+    full_folder = (
+        FULL_FINETUNING_DIR /
+        model_folder /
+        "output"
+    )
+
+    # CSV paths
+    baseline_csv = (
+        baseline_folder /
+        "transfer_learning_metrics_summary.csv"
+    )
+
+    full_csv = (
+        full_folder /
+        "transfer_learning_metrics_summary.csv"
+    )
+
+    # Get baseline accuracy
+    baseline_accuracy = get_accuracy(
+        baseline_csv,
         model_name
     )
 
-    full_accuracy = find_model_accuracy(
-        full_folder,
+    # Get full fine-tuning accuracy
+    full_accuracy = get_accuracy(
+        full_csv,
         f"{model_name} Full Fine-Tuning"
     )
 
@@ -179,6 +204,7 @@ for i in range(len(model_names)):
 
 plt.tight_layout()
 
+
 # --------------------------------------------------
 # SAVE GRAPH
 # --------------------------------------------------
@@ -190,6 +216,7 @@ graph_path = (
 
 plt.savefig(graph_path, dpi=300)
 plt.show()
+
 
 # --------------------------------------------------
 # PRINT COMPARISON RESULTS

@@ -5,7 +5,7 @@ import torch
 import torch.nn as nn
 import matplotlib.pyplot as plt
 import seaborn as sns
-
+import numpy as np
 from PIL import Image
 from torch.utils.data import Dataset, DataLoader
 from torchvision import models, transforms
@@ -161,35 +161,63 @@ model.eval()
 
 criterion = nn.CrossEntropyLoss()
 
+
 # ==========================================
-# EVALUATION
+# PAGE-LEVEL EVALUATION
 # ==========================================
 
-all_labels = []
-all_predictions = []
 
-total_loss = 0.0
-total = 0
+
+all_probabilities = []
 
 with torch.no_grad():
 
     for images, labels in test_loader:
 
         images = images.to(DEVICE)
-        labels = labels.to(DEVICE)
 
         outputs = model(images)
-        loss = criterion(outputs, labels)
 
-        total_loss += loss.item() * images.size(0)
-        total += labels.size(0)
+        probabilities = torch.softmax(outputs, dim=1)
 
-        _, predicted = torch.max(outputs, 1)
+        all_probabilities.extend(
+            probabilities.cpu().numpy()
+        )
 
-        all_labels.extend(labels.cpu().numpy())
-        all_predictions.extend(predicted.cpu().numpy())
+all_probabilities = np.array(all_probabilities)
 
-test_loss = total_loss / total
+# ==========================================
+# GROUP PATCHES INTO PAGES
+# ==========================================
+
+test_df = test_df.reset_index(drop=True)
+
+page_predictions = []
+page_labels = []
+
+for (writer, page), group in test_df.groupby(
+    ["writer", "page"],
+    sort=False
+):
+
+    indices = group.index.tolist()
+
+    # Average patch probabilities for this page
+    page_probabilities = all_probabilities[indices].mean(axis=0)
+
+    predicted_writer = np.argmax(page_probabilities)
+
+    actual_writer = writer_to_idx[writer]
+
+    page_predictions.append(predicted_writer)
+    page_labels.append(actual_writer)
+
+all_labels = page_labels
+all_predictions = page_predictions
+
+# ==========================================
+# PAGE-LEVEL METRICS
+# ==========================================
 
 accuracy = accuracy_score(all_labels, all_predictions)
 
@@ -225,9 +253,10 @@ f1_weighted = f1_score(
 
 print("\n===================================")
 print("ALEXNET FULL FINE-TUNING RESULTS")
+print("PAGE-LEVEL EVALUATION")
 print("===================================")
 
-print(f"Test Loss: {test_loss:.4f}")
+print("Test Pages:", len(all_labels))
 print(f"Test Accuracy: {accuracy * 100:.2f}%")
 print(f"Macro Precision: {precision_macro:.4f}")
 print(f"Macro Recall: {recall_macro:.4f}")
@@ -310,8 +339,7 @@ print("Confusion matrix saved!")
 
 results = {
     "model": "AlexNet Full Fine-Tuning",
-    "test_images": len(test_df),
-    "test_loss": test_loss,
+    "test_pages": len(all_labels),
     "accuracy": accuracy,
     "precision_macro": precision_macro,
     "recall_macro": recall_macro,
