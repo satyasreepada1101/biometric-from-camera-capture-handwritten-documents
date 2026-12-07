@@ -1,58 +1,55 @@
-
-# 02_extract_alexnet_features.py
+# 02_extract_resnet50_features.py
 #
 # Purpose:
-#   Use PRETRAINED AlexNet as a feature extractor.
+#   Use PRETRAINED ResNet50 as a feature extractor.
 #
-# IMPORTANT:
-#   AlexNet is NOT trained.
-#   No optimizer.
-#   No loss.
-#   No backward().
-#   No modification of AlexNet weights.
+# ResNet50 is NOT trained.
+# No optimizer.
+# No loss.
+# No backward().
+# No modification of ResNet50 weights.
 #
-# Input:
-#   patch_dataset/train
-#   patch_dataset/test
+# Dataset:
+#   patch_dataset/metadata.csv
 #
 # Output:
-#   features/X_train.npy
-#   features/y_train.npy
-#   features/X_test.npy
-#   features/y_test.npy
-#   features/train_metadata.csv
-#   features/test_metadata.csv
+#   features/X_train_patches.npy
+#   features/y_train_patches.npy
+#   features/X_test_patches.npy
+#   features/y_test_patches.npy
+#   features/train_patch_metadata.csv
+#   features/test_patch_metadata.csv
 
 
 from pathlib import Path
 import csv
 
 import numpy as np
-
 from PIL import Image
 
 import torch
-import torch.nn as nn
-
-from torchvision import models, transforms
+from torchvision import models
 
 
-
+# ============================================================
 # CONFIGURATION
+# ============================================================
 
+PROJECT_ROOT = Path("../../")
 
-PATCH_DATASET_DIR = Path("patch_dataset")
+PATCH_DATASET_DIR = PROJECT_ROOT / "patch_dataset"
+METADATA_PATH = PATCH_DATASET_DIR / "metadata.csv"
 
 FEATURE_DIR = Path("features")
 
-IMAGE_SIZE = 224
-
 BATCH_SIZE = 32
 
+EXPECTED_FEATURE_DIM = 2048
 
 
+# ============================================================
 # DEVICE
-
+# ============================================================
 
 DEVICE = torch.device(
     "cuda" if torch.cuda.is_available()
@@ -60,16 +57,15 @@ DEVICE = torch.device(
 )
 
 print("=" * 60)
-print("Resnet FEATURE EXTRACTION")
+print("RESNET50 FEATURE EXTRACTION")
 print("=" * 60)
 
-print(
-    f"\nUsing device: {DEVICE}"
-)
+print(f"\nUsing device: {DEVICE}")
 
 
-
-# LOAD PRETRAINED ALEXNET
+# ============================================================
+# LOAD PRETRAINED RESNET50
+# ============================================================
 
 print("\nLoading pretrained ResNet50...")
 
@@ -84,133 +80,111 @@ resnet50 = resnet50.to(DEVICE)
 resnet50.eval()
 
 
-
+# ============================================================
 # IMAGE PREPROCESSING
-
+# ============================================================
 
 transform = weights.transforms()
 
 
+# ============================================================
+# LOAD METADATA
+# ============================================================
 
-# GET WRITER DIRECTORIES
+def load_metadata():
 
-
-def get_writer_dirs(split_dir):
-
-    return sorted(
-        [
-            p for p in split_dir.iterdir()
-            if p.is_dir()
-        ],
-        key=lambda x: x.name
-    )
-
-
-
-# GET PATCH FILES
-
-
-def get_patch_files(split_dir):
-
-    writer_dirs = get_writer_dirs(
-        split_dir
-    )
-
-    samples = []
-
-    for writer_id, writer_dir in enumerate(writer_dirs):
-
-        writer_name = writer_dir.name
-
-        patch_files = sorted(
-            [
-                p for p in writer_dir.iterdir()
-                if p.suffix.lower()
-                in {".jpg", ".jpeg", ".png"}
-            ]
+    if not METADATA_PATH.exists():
+        raise FileNotFoundError(
+            f"Metadata file not found:\n{METADATA_PATH}"
         )
 
-        for patch_path in patch_files:
+    import pandas as pd
 
-            samples.append(
-                {
-                    "path": patch_path,
-                    "writer_id": writer_id,
-                    "writer": writer_name
-                }
-            )
+    metadata = pd.read_csv(METADATA_PATH)
 
-    return samples
+    required_columns = [
+        "writer",
+        "page",
+        "split",
+        "kept",
+        "patch_path"
+    ]
 
+    missing = [
+        col for col in required_columns
+        if col not in metadata.columns
+    ]
 
+    if missing:
+        raise ValueError(
+            f"Missing required metadata columns: {missing}"
+        )
 
-# EXTRACT FEATURES FROM ONE BATCH
+    # Keep only retained patches
+    metadata = metadata[
+        metadata["kept"] == 1
+    ].copy()
 
+    metadata.reset_index(drop=True, inplace=True)
 
-def extract_batch_features(images):
-
-    """
-    images:
-        Tensor [batch, 3, 224, 224]
-
-    Returns:
-        Tensor [batch, 2048]
-    """
-
-    images = images.to(DEVICE)
-
-
-
-    with torch.no_grad():
-
-        x = resnet50.conv1(images)
-        x = resnet50.bn1(x)
-        x = resnet50.relu(x)
-        x = resnet50.maxpool(x)
-
-        x = resnet50.layer1(x)
-        x = resnet50.layer2(x)
-        x = resnet50.layer3(x)
-        x = resnet50.layer4(x)
-
-        x = resnet50.avgpool(x)
-
-        x = torch.flatten(x, 1)
-    return x.cpu()
+    return metadata
 
 
+# ============================================================
+# CREATE CONSISTENT WRITER IDs
+# ============================================================
 
-# EXTRACT FEATURES FOR A SPLIT
+def create_writer_mapping(metadata):
 
-
-def extract_features_for_split(split_name):
-
-    split_dir = (
-        PATCH_DATASET_DIR /
-        split_name
+    writers = sorted(
+        metadata["writer"].astype(str).unique()
     )
+
+    writer_to_id = {
+        writer: idx
+        for idx, writer in enumerate(writers)
+    }
+
+    metadata["writer_id"] = (
+        metadata["writer"]
+        .astype(str)
+        .map(writer_to_id)
+    )
+
+    return metadata, writer_to_id
+
+
+# ============================================================
+# EXTRACT FEATURES FOR ONE SPLIT
+# ============================================================
+
+def extract_features_for_split(
+    metadata,
+    split_name
+):
+
+    import pandas as pd
+
+    split_metadata = metadata[
+        metadata["split"].astype(str).str.lower()
+        == split_name.lower()
+    ].copy()
+
+    split_metadata.reset_index(drop=True, inplace=True)
 
     print("\n")
     print("=" * 60)
-    print(
-        f"Processing {split_name.upper()}"
-    )
+    print(f"Processing {split_name.upper()}")
     print("=" * 60)
-
-    samples = get_patch_files(
-        split_dir
-    )
 
     print(
         f"\nNumber of patches: "
-        f"{len(samples)}"
+        f"{len(split_metadata)}"
     )
 
-    if len(samples) == 0:
-
+    if len(split_metadata) == 0:
         raise RuntimeError(
-            f"No patches found in "
-            f"{split_dir}"
+            f"No patches found for split: {split_name}"
         )
 
     all_features = []
@@ -219,100 +193,170 @@ def extract_features_for_split(split_name):
 
     all_metadata = []
 
-    # --------------------------------------------------------
-    # Process batches manually
-    # --------------------------------------------------------
+
+    # ========================================================
+    # PROCESS BATCHES
+    # ========================================================
 
     for start in range(
         0,
-        len(samples),
+        len(split_metadata),
         BATCH_SIZE
     ):
 
-        batch_samples = samples[
+        batch_metadata = split_metadata.iloc[
             start:start + BATCH_SIZE
         ]
 
         batch_images = []
 
-        for sample in batch_samples:
+        batch_samples = []
+
+
+        # ----------------------------------------------------
+        # LOAD IMAGES
+        # ----------------------------------------------------
+
+        for _, row in batch_metadata.iterrows():
+
+            patch_path = Path(
+                str(row["patch_path"])
+            )
+
+            # Handle paths stored using Windows separators
+            patch_path = (
+                PROJECT_ROOT /
+                patch_path
+            )
+
+            if not patch_path.exists():
+
+                # Alternative: use patch_dataset directory
+                patch_path = (
+                    PATCH_DATASET_DIR /
+                    patch_path.name
+                )
+
+            if not patch_path.exists():
+                raise FileNotFoundError(
+                    f"Patch not found:\n{row['patch_path']}"
+                )
 
             image = Image.open(
-                sample["path"]
+                patch_path
             ).convert("RGB")
 
-            image = transform(
-                image
-            )
+            image = transform(image)
 
-            batch_images.append(
-                image
-            )
+            batch_images.append(image)
 
-        # --------------------------------------------
-        # Stack batch
-        # --------------------------------------------
+            batch_samples.append(row)
+
+
+        # ----------------------------------------------------
+        # STACK BATCH
+        # ----------------------------------------------------
 
         batch_tensor = torch.stack(
             batch_images
         )
 
-        # --------------------------------------------
-        # Extract features
-        # --------------------------------------------
+
+        # ----------------------------------------------------
+        # EXTRACT RESNET FEATURES
+        # ----------------------------------------------------
+
+        batch_tensor = batch_tensor.to(
+            DEVICE
+        )
+
+        with torch.no_grad():
+
+            x = resnet50.conv1(batch_tensor)
+            x = resnet50.bn1(x)
+            x = resnet50.relu(x)
+            x = resnet50.maxpool(x)
+
+            x = resnet50.layer1(x)
+            x = resnet50.layer2(x)
+            x = resnet50.layer3(x)
+            x = resnet50.layer4(x)
+
+            x = resnet50.avgpool(x)
+
+            x = torch.flatten(x, 1)
 
         batch_features = (
-            extract_batch_features(
-                batch_tensor
+            x.cpu().numpy()
+        )
+
+
+        # ----------------------------------------------------
+        # CHECK FEATURE DIMENSION
+        # ----------------------------------------------------
+
+        if batch_features.shape[1] != EXPECTED_FEATURE_DIM:
+
+            raise RuntimeError(
+                f"Unexpected feature dimension: "
+                f"{batch_features.shape[1]}. "
+                f"Expected {EXPECTED_FEATURE_DIM}."
             )
-        )
 
-        batch_features = (
-            batch_features.numpy()
-        )
 
-        # --------------------------------------------
-        # Store
-        # --------------------------------------------
+        # ----------------------------------------------------
+        # STORE FEATURES
+        # ----------------------------------------------------
 
         all_features.append(
             batch_features
         )
 
-        for i, sample in enumerate(
-            batch_samples
-        ):
+
+        # ----------------------------------------------------
+        # STORE LABELS + METADATA
+        # ----------------------------------------------------
+
+        for row in batch_samples:
 
             all_labels.append(
-                sample["writer_id"]
+                int(row["writer_id"])
             )
 
             all_metadata.append(
                 {
                     "writer_id":
-                        sample["writer_id"],
+                        int(row["writer_id"]),
 
                     "writer":
-                        sample["writer"],
+                        str(row["writer"]),
+
+                    "page":
+                        str(row["page"]),
+
+                    "split":
+                        str(row["split"]),
 
                     "patch_path":
-                        str(sample["path"])
+                        str(row["patch_path"])
                 }
             )
 
-        # --------------------------------------------
-        # Progress
-        # --------------------------------------------
+
+        # ----------------------------------------------------
+        # PROGRESS
+        # ----------------------------------------------------
 
         processed = min(
             start + BATCH_SIZE,
-            len(samples)
+            len(split_metadata)
         )
 
         print(
             f"Processed "
-            f"{processed}/{len(samples)} patches"
+            f"{processed}/{len(split_metadata)} patches"
         )
+
 
     # ========================================================
     # COMBINE FEATURES
@@ -328,14 +372,15 @@ def extract_features_for_split(split_name):
         dtype=np.int64
     )
 
+
     print(
-        f"\nRaw patch feature shape: "
-        f"{X.shape}"
+        f"\nPatch feature shape: {X.shape}"
     )
 
     print(
-        "Expected second dimension: 2048"
+        f"Number of labels: {len(y)}"
     )
+
 
     # ========================================================
     # SAVE
@@ -345,6 +390,7 @@ def extract_features_for_split(split_name):
         parents=True,
         exist_ok=True
     )
+
 
     np.save(
         FEATURE_DIR /
@@ -358,10 +404,21 @@ def extract_features_for_split(split_name):
         y
     )
 
+
     metadata_path = (
         FEATURE_DIR /
         f"{split_name}_patch_metadata.csv"
     )
+
+
+    fieldnames = [
+        "writer_id",
+        "writer",
+        "page",
+        "split",
+        "patch_path"
+    ]
+
 
     with open(
         metadata_path,
@@ -369,12 +426,6 @@ def extract_features_for_split(split_name):
         newline="",
         encoding="utf-8"
     ) as f:
-
-        fieldnames = [
-            "writer_id",
-            "writer",
-            "patch_path"
-        ]
 
         writer = csv.DictWriter(
             f,
@@ -387,9 +438,8 @@ def extract_features_for_split(split_name):
             all_metadata
         )
 
-    print(
-        f"\nSaved:"
-    )
+
+    print("\nSaved:")
 
     print(
         FEATURE_DIR /
@@ -401,54 +451,101 @@ def extract_features_for_split(split_name):
         f"y_{split_name}_patches.npy"
     )
 
+    print(
+        metadata_path
+    )
+
+
     return X, y, all_metadata
 
 
-
+# ============================================================
 # MAIN
-
+# ============================================================
 
 def main():
 
     # --------------------------------------------------------
-    # Check patch dataset
+    # CHECK DATASET
     # --------------------------------------------------------
 
     if not PATCH_DATASET_DIR.exists():
 
         raise FileNotFoundError(
-            "patch_dataset does not exist.\n"
-            "Run 01_create_patches.py first."
+            f"patch_dataset does not exist:\n"
+            f"{PATCH_DATASET_DIR}"
         )
 
+
+    if not METADATA_PATH.exists():
+
+        raise FileNotFoundError(
+            f"metadata.csv does not exist:\n"
+            f"{METADATA_PATH}"
+        )
+
+
     # --------------------------------------------------------
-    # Train features
+    # LOAD METADATA
+    # --------------------------------------------------------
+
+    print("\nLoading metadata...")
+
+    metadata = load_metadata()
+
+    print(
+        f"Total retained patches: "
+        f"{len(metadata)}"
+    )
+
+
+    # --------------------------------------------------------
+    # CREATE GLOBAL WRITER MAPPING
+    # --------------------------------------------------------
+
+    metadata, writer_to_id = (
+        create_writer_mapping(metadata)
+    )
+
+    print(
+        f"Number of writers: "
+        f"{len(writer_to_id)}"
+    )
+
+
+    # --------------------------------------------------------
+    # TRAIN FEATURES
     # --------------------------------------------------------
 
     X_train_patches, y_train_patches, train_metadata = (
         extract_features_for_split(
+            metadata,
             "train"
         )
     )
 
+
     # --------------------------------------------------------
-    # Test features
+    # TEST FEATURES
     # --------------------------------------------------------
 
     X_test_patches, y_test_patches, test_metadata = (
         extract_features_for_split(
+            metadata,
             "test"
         )
     )
 
-    # --------------------------------------------------------
-    # SAVE PATCH-LEVEL FEATURES
-    # --------------------------------------------------------
+
+    # ========================================================
+    # FINAL CHECKS
+    # ========================================================
 
     print("\n")
     print("=" * 60)
     print("FEATURE EXTRACTION COMPLETE")
     print("=" * 60)
+
 
     print(
         "\nTrain patch features:",
@@ -460,18 +557,90 @@ def main():
         X_test_patches.shape
     )
 
+
+    # --------------------------------------------------------
+    # EXPECTED SHAPES
+    # --------------------------------------------------------
+
+    if X_train_patches.shape[1] != 2048:
+        raise RuntimeError(
+            "Train feature dimension is not 2048."
+        )
+
+    if X_test_patches.shape[1] != 2048:
+        raise RuntimeError(
+            "Test feature dimension is not 2048."
+        )
+
+
+    # --------------------------------------------------------
+    # PAGE COUNTS
+    # --------------------------------------------------------
+
+    train_pages = set(
+        (
+            str(row["writer"]),
+            str(row["page"])
+        )
+        for row in train_metadata
+    )
+
+    test_pages = set(
+        (
+            str(row["writer"]),
+            str(row["page"])
+        )
+        for row in test_metadata
+    )
+
+
     print(
-        "\nResxNet was used ONLY for feature extraction."
+        "\nUnique train pages:",
+        len(train_pages)
     )
 
     print(
-        "ResNet weights were NOT trained or modified."
+        "Unique test pages:",
+        len(test_pages)
     )
 
 
+    # --------------------------------------------------------
+    # FINAL MESSAGE
+    # --------------------------------------------------------
 
+    print(
+        "\nResNet50 was used ONLY for feature extraction."
+    )
+
+    print(
+        "ResNet50 weights were NOT trained or modified."
+    )
+
+    print(
+        "\nExpected:"
+    )
+
+    print(
+        "  Train: 2324 patches × 2048 features"
+    )
+
+    print(
+        "  Test :  572 patches × 2048 features"
+    )
+
+    print(
+        "  Train pages: 160"
+    )
+
+    print(
+        "  Test pages : 40"
+    )
+
+
+# ============================================================
 # RUN
-
+# ============================================================
 
 if __name__ == "__main__":
     main()

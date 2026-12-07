@@ -1,53 +1,54 @@
 # ============================================================
-# 02_extract_alexnet_features.py
+# MobileNetV2 Feature Extraction
+# ============================================================
 #
 # Purpose:
-#   Use PRETRAINED AlexNet as a feature extractor.
+#   Use PRETRAINED MobileNetV2 as a frozen feature extractor.
 #
-# IMPORTANT:
-#   AlexNet is NOT trained.
-#   No optimizer.
-#   No loss.
-#   No backward().
-#   No modification of AlexNet weights.
+# No training.
+# No optimizer.
+# No loss.
+# No backward().
 #
 # Input:
-#   patch_dataset/train
-#   patch_dataset/test
+#   ../../patch_dataset/metadata.csv
 #
 # Output:
-#   features/X_train.npy
-#   features/y_train.npy
-#   features/X_test.npy
-#   features/y_test.npy
-#   features/train_metadata.csv
-#   features/test_metadata.csv
+#   features/X_train_patches.npy
+#   features/y_train_patches.npy
+#   features/X_test_patches.npy
+#   features/y_test_patches.npy
+#   features/train_patch_metadata.csv
+#   features/test_patch_metadata.csv
 # ============================================================
 
+
 from pathlib import Path
-import csv
 
 import numpy as np
+import pandas as pd
 
 from PIL import Image
 
 import torch
-import torch.nn as nn
-
-from torchvision import models, transforms
+from torchvision import models
 
 
 # ============================================================
 # CONFIGURATION
 # ============================================================
 
-PATCH_DATASET_DIR = Path("patch_dataset")
+PROJECT_ROOT = Path("../../")
+
+PATCH_DATASET_DIR = PROJECT_ROOT / "patch_dataset"
+
+METADATA_PATH = PATCH_DATASET_DIR / "metadata.csv"
 
 FEATURE_DIR = Path("features")
 
-IMAGE_SIZE = 224
-
 BATCH_SIZE = 32
+
+EXPECTED_FEATURE_DIM = 1280
 
 
 # ============================================================
@@ -59,9 +60,14 @@ DEVICE = torch.device(
     else "cpu"
 )
 
-print("=" * 60)
-print("Mobilenet FEATURE EXTRACTION")
-print("=" * 60)
+
+# ============================================================
+# PRINT HEADER
+# ============================================================
+
+print("=" * 70)
+print("MobileNetV2 - Feature Extraction")
+print("=" * 70)
 
 print(
     f"\nUsing device: {DEVICE}"
@@ -69,11 +75,11 @@ print(
 
 
 # ============================================================
-# LOAD PRETRAINED ALEXNET
+# LOAD PRETRAINED MOBILENETV2
 # ============================================================
 
 print(
-    "\nLoading pretrained MobileNet..."
+    "\nLoading pretrained MobileNetV2..."
 )
 
 weights = models.MobileNet_V2_Weights.DEFAULT
@@ -88,388 +94,448 @@ mobilenetv2.eval()
 
 
 # ============================================================
-# IMAGE PREPROCESSING
+# IMAGE TRANSFORMS
 # ============================================================
 
 transform = weights.transforms()
 
 
 # ============================================================
-# GET WRITER DIRECTORIES
+# LOAD METADATA
 # ============================================================
 
-def get_writer_dirs(split_dir):
+print(
+    "\nLoading metadata..."
+)
 
-    return sorted(
-        [
-            p for p in split_dir.iterdir()
-            if p.is_dir()
-        ],
-        key=lambda x: x.name
+if not METADATA_PATH.exists():
+
+    raise FileNotFoundError(
+        f"Metadata file not found:\n"
+        f"{METADATA_PATH}"
+    )
+
+
+metadata = pd.read_csv(
+    METADATA_PATH
+)
+
+
+# ============================================================
+# CHECK REQUIRED COLUMNS
+# ============================================================
+
+required_columns = [
+    "writer",
+    "page",
+    "split",
+    "kept",
+    "patch_path"
+]
+
+missing_columns = [
+    column
+    for column in required_columns
+    if column not in metadata.columns
+]
+
+if missing_columns:
+
+    raise ValueError(
+        f"Missing metadata columns: "
+        f"{missing_columns}"
     )
 
 
 # ============================================================
-# GET PATCH FILES
+# KEEP ONLY VALID PATCHES
 # ============================================================
 
-def get_patch_files(split_dir):
-
-    writer_dirs = get_writer_dirs(
-        split_dir
-    )
-
-    samples = []
-
-    for writer_id, writer_dir in enumerate(writer_dirs):
-
-        writer_name = writer_dir.name
-
-        patch_files = sorted(
-            [
-                p for p in writer_dir.iterdir()
-                if p.suffix.lower()
-                in {".jpg", ".jpeg", ".png"}
-            ]
-        )
-
-        for patch_path in patch_files:
-
-            samples.append(
-                {
-                    "path": patch_path,
-                    "writer_id": writer_id,
-                    "writer": writer_name
-                }
-            )
-
-    return samples
+metadata = metadata[
+    metadata["kept"] == 1
+].copy()
 
 
 # ============================================================
-# EXTRACT FEATURES FROM ONE BATCH
-# ============================================================
-def extract_batch_features(images):
-
-    """
-    images:
-        Tensor [batch, 3, 224, 224]
-
-    Returns:
-        Tensor [batch, 1280]
-    """
-
-    images = images.to(DEVICE)
-
-    with torch.no_grad():
-
-        # Extract convolutional features
-        x = mobilenetv2.features(images)
-
-        # Global average pooling
-        x = torch.nn.functional.adaptive_avg_pool2d(
-            x,
-            (1, 1)
-        )
-
-        # Flatten to feature vector
-        x = torch.flatten(x, 1)
-
-    return x.cpu()
-
-# ============================================================
-# EXTRACT FEATURES FOR A SPLIT
+# CONSISTENT WRITER IDs
 # ============================================================
 
-def extract_features_for_split(split_name):
+writers = sorted(
+    metadata["writer"].unique()
+)
 
-    split_dir = (
-        PATCH_DATASET_DIR /
-        split_name
-    )
+writer_to_id = {
+    writer: index
+    for index, writer in enumerate(writers)
+}
 
-    print("\n")
-    print("=" * 60)
-    print(
-        f"Processing {split_name.upper()}"
-    )
-    print("=" * 60)
+metadata["writer_id"] = (
+    metadata["writer"]
+    .map(writer_to_id)
+)
 
-    samples = get_patch_files(
-        split_dir
-    )
+
+# ============================================================
+# FEATURE EXTRACTION FUNCTION
+# ============================================================
+
+def extract_features(
+    split_metadata
+):
+
+    features = []
+
+    labels = []
+
+    output_metadata = []
+
+
+    paths = split_metadata[
+        "patch_path"
+    ].tolist()
+
 
     print(
         f"\nNumber of patches: "
-        f"{len(samples)}"
+        f"{len(paths)}"
     )
 
-    if len(samples) == 0:
-
-        raise RuntimeError(
-            f"No patches found in "
-            f"{split_dir}"
-        )
-
-    all_features = []
-
-    all_labels = []
-
-    all_metadata = []
-
-   
-    # Process batches manually
-   
 
     for start in range(
         0,
-        len(samples),
+        len(paths),
         BATCH_SIZE
     ):
 
-        batch_samples = samples[
+        batch_metadata = split_metadata.iloc[
             start:start + BATCH_SIZE
         ]
 
-        batch_images = []
 
-        for sample in batch_samples:
+        images = []
+
+
+        # ----------------------------------------------------
+        # LOAD IMAGES
+        # ----------------------------------------------------
+
+        for _, row in batch_metadata.iterrows():
+
+            image_path = (
+                PATCH_DATASET_DIR.parent /
+                row["patch_path"]
+            )
+
+            if not image_path.exists():
+
+                raise FileNotFoundError(
+                    f"Patch not found:\n"
+                    f"{image_path}"
+                )
+
 
             image = Image.open(
-                sample["path"]
+                image_path
             ).convert("RGB")
+
 
             image = transform(
                 image
             )
 
-            batch_images.append(
+
+            images.append(
                 image
             )
 
-        # --------------------------------------------
-        # Stack batch
-        # --------------------------------------------
 
-        batch_tensor = torch.stack(
-            batch_images
-        )
+        # ----------------------------------------------------
+        # STACK IMAGES
+        # ----------------------------------------------------
 
-        # --------------------------------------------
-        # Extract features
-        # --------------------------------------------
+        images = torch.stack(
+            images
+        ).to(DEVICE)
 
-        batch_features = (
-            extract_batch_features(
-                batch_tensor
-            )
-        )
 
-        batch_features = (
-            batch_features.numpy()
-        )
+        # ----------------------------------------------------
+        # EXTRACT FEATURES
+        # ----------------------------------------------------
 
-        # --------------------------------------------
-        # Store
-        # --------------------------------------------
+        with torch.no_grad():
 
-        all_features.append(
-            batch_features
-        )
-
-        for i, sample in enumerate(
-            batch_samples
-        ):
-
-            all_labels.append(
-                sample["writer_id"]
+            x = mobilenetv2.features(
+                images
             )
 
-            all_metadata.append(
-                {
-                    "writer_id":
-                        sample["writer_id"],
 
-                    "writer":
-                        sample["writer"],
-
-                    "patch_path":
-                        str(sample["path"])
-                }
+            # Global average pooling
+            x = torch.nn.functional.adaptive_avg_pool2d(
+                x,
+                (1, 1)
             )
 
-        # --------------------------------------------
-        # Progress
-        # --------------------------------------------
+
+            # Flatten
+            x = torch.flatten(
+                x,
+                1
+            )
+
+
+        x = x.cpu().numpy()
+
+
+        # ----------------------------------------------------
+        # STORE
+        # ----------------------------------------------------
+
+        features.append(
+            x
+        )
+
+
+        labels.extend(
+            batch_metadata["writer_id"]
+            .tolist()
+        )
+
+
+        for _, row in batch_metadata.iterrows():
+
+            output_metadata.append({
+
+                "writer_id":
+                    int(row["writer_id"]),
+
+                "writer":
+                    row["writer"],
+
+                "page":
+                    row["page"],
+
+                "split":
+                    row["split"],
+
+                "patch_path":
+                    row["patch_path"]
+            })
+
 
         processed = min(
             start + BATCH_SIZE,
-            len(samples)
+            len(paths)
         )
+
 
         print(
             f"Processed "
-            f"{processed}/{len(samples)} patches"
+            f"{processed}/{len(paths)} patches"
         )
 
+
     # ========================================================
-    # COMBINE FEATURES
+    # COMBINE
     # ========================================================
 
-    X = np.concatenate(
-        all_features,
+    features = np.concatenate(
+        features,
         axis=0
     )
 
-    y = np.array(
-        all_labels,
+
+    labels = np.array(
+        labels,
         dtype=np.int64
     )
 
-    print(
-        f"\nRaw patch feature shape: "
-        f"{X.shape}"
+
+    output_metadata = pd.DataFrame(
+        output_metadata
     )
 
-    print(
-        "Expected second dimension: 4096"
-    )
 
     # ========================================================
-    # SAVE
+    # CHECK FEATURE DIMENSION
     # ========================================================
 
-    FEATURE_DIR.mkdir(
-        parents=True,
-        exist_ok=True
+    print(
+        f"\nFeature shape: "
+        f"{features.shape}"
     )
 
-    np.save(
-        FEATURE_DIR /
-        f"X_{split_name}_patches.npy",
-        X
-    )
 
-    np.save(
-        FEATURE_DIR /
-        f"y_{split_name}_patches.npy",
-        y
-    )
+    if features.shape[1] != EXPECTED_FEATURE_DIM:
 
-    metadata_path = (
-        FEATURE_DIR /
-        f"{split_name}_patch_metadata.csv"
-    )
-
-    with open(
-        metadata_path,
-        "w",
-        newline="",
-        encoding="utf-8"
-    ) as f:
-
-        fieldnames = [
-            "writer_id",
-            "writer",
-            "patch_path"
-        ]
-
-        writer = csv.DictWriter(
-            f,
-            fieldnames=fieldnames
+        raise ValueError(
+            f"Expected "
+            f"{EXPECTED_FEATURE_DIM}-D features, "
+            f"got {features.shape[1]}"
         )
 
-        writer.writeheader()
 
-        writer.writerows(
-            all_metadata
-        )
-
-    print(
-        f"\nSaved:"
-    )
-
-    print(
-        FEATURE_DIR /
-        f"X_{split_name}_patches.npy"
-    )
-
-    print(
-        FEATURE_DIR /
-        f"y_{split_name}_patches.npy"
-    )
-
-    return X, y, all_metadata
-
-
-# ============================================================
-# MAIN
-# ============================================================
-
-def main():
-
-   
-    # Check patch dataset
-   
-
-    if not PATCH_DATASET_DIR.exists():
-
-        raise FileNotFoundError(
-            "patch_dataset does not exist.\n"
-            "Run 01_create_patches.py first."
-        )
-
-   
-    # Train features
-   
-
-    X_train_patches, y_train_patches, train_metadata = (
-        extract_features_for_split(
-            "train"
-        )
-    )
-
-   
-    # Test features
-   
-
-    X_test_patches, y_test_patches, test_metadata = (
-        extract_features_for_split(
-            "test"
-        )
-    )
-
-   
-    # SAVE PATCH-LEVEL FEATURES
-   
-
-    print("\n")
-    print("=" * 60)
-    print("FEATURE EXTRACTION COMPLETE")
-    print("=" * 60)
-
-    print(
-        "\nTrain patch features:",
-        X_train_patches.shape
-    )
-
-    print(
-        "Test patch features:",
-        X_test_patches.shape
-    )
-
-    print(
-        "\nMobilenet was used ONLY for feature extraction."
-    )
-
-    print(
-        "Mobilenet weights were NOT trained or modified."
+    return (
+        features,
+        labels,
+        output_metadata
     )
 
 
 # ============================================================
-# RUN
+# CREATE TRAIN / TEST METADATA
 # ============================================================
 
-if __name__ == "__main__":
-    main()
+train_metadata = metadata[
+    metadata["split"] == "train"
+].copy()
+
+test_metadata = metadata[
+    metadata["split"] == "test"
+].copy()
+
+
+# ============================================================
+# SORT FOR REPRODUCIBILITY
+# ============================================================
+
+train_metadata = train_metadata.reset_index(
+    drop=True
+)
+
+test_metadata = test_metadata.reset_index(
+    drop=True
+)
+
+
+# ============================================================
+# EXTRACT TRAIN FEATURES
+# ============================================================
+
+print()
+print("=" * 70)
+print("EXTRACTING TRAIN FEATURES")
+print("=" * 70)
+
+(
+    X_train,
+    y_train,
+    train_output_metadata
+) = extract_features(
+    train_metadata
+)
+
+
+# ============================================================
+# EXTRACT TEST FEATURES
+# ============================================================
+
+print()
+print("=" * 70)
+print("EXTRACTING TEST FEATURES")
+print("=" * 70)
+
+(
+    X_test,
+    y_test,
+    test_output_metadata
+) = extract_features(
+    test_metadata
+)
+
+
+# ============================================================
+# SANITY CHECKS
+# ============================================================
+
+print()
+print("=" * 70)
+print("FEATURE EXTRACTION SUMMARY")
+print("=" * 70)
+
+print(
+    f"\nTrain patch features: "
+    f"{X_train.shape}"
+)
+
+print(
+    f"Test patch features : "
+    f"{X_test.shape}"
+)
+
+
+if X_train.shape[1] != 1280:
+
+    raise ValueError(
+        "Train feature dimension is not 1280."
+    )
+
+
+if X_test.shape[1] != 1280:
+
+    raise ValueError(
+        "Test feature dimension is not 1280."
+    )
+
+
+# ============================================================
+# SAVE
+# ============================================================
+
+FEATURE_DIR.mkdir(
+    parents=True,
+    exist_ok=True
+)
+
+
+np.save(
+    FEATURE_DIR / "X_train_patches.npy",
+    X_train
+)
+
+np.save(
+    FEATURE_DIR / "y_train_patches.npy",
+    y_train
+)
+
+np.save(
+    FEATURE_DIR / "X_test_patches.npy",
+    X_test
+)
+
+np.save(
+    FEATURE_DIR / "y_test_patches.npy",
+    y_test
+)
+
+
+train_output_metadata.to_csv(
+    FEATURE_DIR / "train_patch_metadata.csv",
+    index=False
+)
+
+test_output_metadata.to_csv(
+    FEATURE_DIR / "test_patch_metadata.csv",
+    index=False
+)
+
+
+# ============================================================
+# FINAL MESSAGE
+# ============================================================
+
+print()
+print("=" * 70)
+print("MobileNetV2 FEATURE EXTRACTION COMPLETED")
+print("=" * 70)
+
+print(
+    "\nMobileNetV2 was used ONLY for feature extraction."
+)
+
+print(
+    "MobileNetV2 weights were NOT trained or modified."
+)
+
+print(
+    f"\nFeatures saved to: {FEATURE_DIR}"
+)

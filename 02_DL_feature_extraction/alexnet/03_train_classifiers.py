@@ -1,16 +1,30 @@
-# 03_train_classifiers.py
+# ============================================================
+# AlexNet Feature Extraction - Classical ML Classification
+# ============================================================
 #
-# Purpose:
-#   1. Load AlexNet features
-#   2. Aggregate patches into page-level features
-#   3. Train classical ML classifiers
-#   4. Compare their performance
+# Input:
+#   features/X_train_patches.npy
+#   features/y_train_patches.npy
+#   features/X_test_patches.npy
+#   features/y_test_patches.npy
+#   features/train_patch_metadata.csv
+#   features/test_patch_metadata.csv
 #
-# AlexNet is NOT used here.
-
+# Process:
+#   Patch features
+#       ↓
+#   Mean pooling by PAGE
+#       ↓
+#   Classical ML classifier
+#       ↓
+#   Page-level evaluation
+#
+# No validation set is used.
+#
+# ============================================================
 
 from pathlib import Path
-
+import seaborn as sns
 import numpy as np
 import pandas as pd
 
@@ -19,20 +33,24 @@ from sklearn.preprocessing import StandardScaler
 
 from sklearn.svm import SVC
 from sklearn.neighbors import KNeighborsClassifier
-from sklearn.ensemble import RandomForestClassifier
+from sklearn.ensemble import (
+    RandomForestClassifier,
+    AdaBoostClassifier
+)
+
 from sklearn.linear_model import LogisticRegression
+
 from sklearn.naive_bayes import GaussianNB
+
 from sklearn.tree import DecisionTreeClassifier
+
 from sklearn.neural_network import MLPClassifier
-from sklearn.ensemble import AdaBoostClassifier
-from xgboost import XGBClassifier
 
 from sklearn.metrics import (
     accuracy_score,
     precision_score,
     recall_score,
     f1_score,
-    classification_report,
     confusion_matrix
 )
 
@@ -43,48 +61,38 @@ import matplotlib.pyplot as plt
 # CONFIGURATION
 # ============================================================
 
+MODEL_NAME = "AlexNet"
+
 FEATURE_DIR = Path("features")
 
-CLASSIFIER_RESULTS_DIR = Path(
-    "classifier_results"
-)
+RESULT_DIR = Path("classifier_results")
+RESULT_DIR.mkdir(parents=True, exist_ok=True)
 
-CLASSIFIER_RESULTS_DIR.mkdir(
-    parents=True,
-    exist_ok=True
-)
+EXPECTED_FEATURE_DIM = 4096
 
 
 # ============================================================
-# LOAD PATCH FEATURES
+# LOAD FEATURES
 # ============================================================
 
-print("=" * 60)
-print("CLASSICAL MACHINE LEARNING")
-print("=" * 60)
-
-print("\nLoading AlexNet features...")
-
+print("=" * 70)
+print(f"{MODEL_NAME} - Classical ML Classification")
+print("=" * 70)
 
 X_train_patches = np.load(
-    FEATURE_DIR /
-    "X_train_patches.npy"
+    FEATURE_DIR / "X_train_patches.npy"
 )
 
 y_train_patches = np.load(
-    FEATURE_DIR /
-    "y_train_patches.npy"
+    FEATURE_DIR / "y_train_patches.npy"
 )
 
-
 X_test_patches = np.load(
-    FEATURE_DIR /
-    "X_test_patches.npy"
+    FEATURE_DIR / "X_test_patches.npy"
 )
 
 y_test_patches = np.load(
-    FEATURE_DIR /
-    "y_test_patches.npy"
+    FEATURE_DIR / "y_test_patches.npy"
 )
 
 
@@ -93,313 +101,215 @@ y_test_patches = np.load(
 # ============================================================
 
 train_metadata = pd.read_csv(
-    FEATURE_DIR /
-    "train_patch_metadata.csv"
+    FEATURE_DIR / "train_patch_metadata.csv"
 )
 
 test_metadata = pd.read_csv(
-    FEATURE_DIR /
-    "test_patch_metadata.csv"
+    FEATURE_DIR / "test_patch_metadata.csv"
 )
 
 
 # ============================================================
-# SANITY CHECKS
+# BASIC CHECKS
 # ============================================================
 
-print("\nChecking feature and metadata consistency...")
+print()
+print("Patch-level data:")
 
-if len(X_train_patches) != len(y_train_patches):
+print(
+    f"X_train: {X_train_patches.shape}"
+)
+
+print(
+    f"y_train: {y_train_patches.shape}"
+)
+
+print(
+    f"X_test : {X_test_patches.shape}"
+)
+
+print(
+    f"y_test : {y_test_patches.shape}"
+)
+
+
+if X_train_patches.shape[1] != EXPECTED_FEATURE_DIM:
     raise ValueError(
-        "Training feature and label counts do not match."
+        f"Expected {EXPECTED_FEATURE_DIM} features, "
+        f"got {X_train_patches.shape[1]}"
     )
 
-if len(X_test_patches) != len(y_test_patches):
+if X_test_patches.shape[1] != EXPECTED_FEATURE_DIM:
     raise ValueError(
-        "Testing feature and label counts do not match."
+        f"Expected {EXPECTED_FEATURE_DIM} test features, "
+        f"got {X_test_patches.shape[1]}"
     )
+
 
 if len(X_train_patches) != len(train_metadata):
     raise ValueError(
-        "Training features and metadata rows do not match."
+        "Number of train features does not match "
+        "train metadata."
     )
 
 if len(X_test_patches) != len(test_metadata):
     raise ValueError(
-        "Testing features and metadata rows do not match."
+        "Number of test features does not match "
+        "test metadata."
     )
-
-
-# Check required metadata columns
-
-required_columns = [
-    "writer_id",
-    "writer",
-    "page"
-]
-
-for column in required_columns:
-
-    if column not in train_metadata.columns:
-        raise ValueError(
-            f"Missing required column in training metadata: {column}"
-        )
-
-    if column not in test_metadata.columns:
-        raise ValueError(
-            f"Missing required column in testing metadata: {column}"
-        )
-
-
-# Check number of writers
-
-train_writers = train_metadata["writer_id"].nunique()
-test_writers = test_metadata["writer_id"].nunique()
-
-if train_writers != 40:
-    raise ValueError(
-        f"Expected 40 writers in training data, "
-        f"but found {train_writers}."
-    )
-
-if test_writers != 40:
-    raise ValueError(
-        f"Expected 40 writers in testing data, "
-        f"but found {test_writers}."
-    )
-
-
-print("Feature/metadata counts match.")
-
-print(
-    f"Training patches : {len(X_train_patches)}"
-)
-
-print(
-    f"Testing patches  : {len(X_test_patches)}"
-)
-
-print(
-    f"Training writers : {train_writers}"
-)
-
-print(
-    f"Testing writers  : {test_writers}"
-)
 
 
 # ============================================================
-# PAGE FEATURE AGGREGATION
+# PAGE-LEVEL FEATURE CREATION
 # ============================================================
 
 def create_page_features(
     X_patches,
+    y_patches,
     metadata
 ):
-    """
-    Combine all patch features belonging to
-    the same original page.
 
-    Mean pooling is used:
+    page_features = []
+    page_labels = []
+    page_names = []
+    page_writers = []
 
-        page_feature =
-            mean(all patch features)
-    """
+    # --------------------------------------------------------
+    # IMPORTANT:
+    # A page is uniquely identified by:
+    #     writer + page
+    #
+    # Page numbers repeat across writers.
+    # --------------------------------------------------------
 
     metadata = metadata.copy()
 
-    # --------------------------------------------------------
-    # Make sure metadata row order matches X_patches.
-    # --------------------------------------------------------
-
-    metadata = metadata.reset_index(
-        drop=True
+    metadata["page_id"] = (
+        metadata["writer"].astype(str)
+        + "_page_"
+        + metadata["page"].astype(str)
     )
 
-    page_features = []
+    unique_pages = metadata["page_id"].unique()
 
-    page_labels = []
+    for page_id in unique_pages:
 
-    page_names = []
+        indices = np.where(
+            metadata["page_id"].values == page_id
+        )[0]
 
-    # --------------------------------------------------------
-    # Group patches belonging to each page.
-    #
-    # The original 'page' column from the metadata is used
-    # directly instead of reconstructing the page name from
-    # the patch filename.
-    # --------------------------------------------------------
-
-    grouped = metadata.groupby(
-        [
-            "writer_id",
-            "writer",
-            "page"
-        ],
-        sort=False
-    )
-
-    # --------------------------------------------------------
-    # X_patches and metadata have the same order because
-    # they were generated together in script 02.
-    #
-    # Therefore the DataFrame row positions can be used
-    # to select the corresponding patch features.
-    # --------------------------------------------------------
-
-    for (
-        writer_id,
-        writer,
-        page
-    ), group in grouped:
-
-        indices = group.index.to_numpy()
+        if len(indices) == 0:
+            continue
 
         # ----------------------------------------------------
-        # Get features belonging to this page
+        # Mean-pool all patches belonging to this page
         # ----------------------------------------------------
 
-        page_patch_features = (
-            X_patches[indices]
+        page_feature = np.mean(
+            X_patches[indices],
+            axis=0
         )
 
-        # ----------------------------------------------------
-        # Mean pooling
-        # ----------------------------------------------------
+        # All patches from the same page should have
+        # the same writer label
+        page_label = y_patches[indices[0]]
 
-        page_feature = (
-            page_patch_features.mean(
-                axis=0
-            )
-        )
+        page_writer = metadata.iloc[
+            indices[0]
+        ]["writer"]
 
-        page_features.append(
-            page_feature
-        )
+        original_page = metadata.iloc[
+            indices[0]
+        ]["page"]
 
-        page_labels.append(
-            writer_id
-        )
+        page_features.append(page_feature)
+
+        page_labels.append(page_label)
 
         page_names.append(
-            f"{writer}/{page}"
+            f"{page_writer}_page_{original_page}"
         )
 
-    page_features = np.array(
-        page_features
-    )
-
-    page_labels = np.array(
-        page_labels,
-        dtype=np.int64
-    )
+        page_writers.append(page_writer)
 
     return (
-        page_features,
-        page_labels,
-        page_names
+        np.asarray(page_features),
+        np.asarray(page_labels),
+        np.asarray(page_names),
+        np.asarray(page_writers)
     )
 
 
 # ============================================================
-# CREATE PAGE-LEVEL FEATURES
+# CREATE TRAIN PAGE FEATURES
 # ============================================================
 
-print("\nAggregating training patches...")
+print()
+print("=" * 70)
+print("Creating TRAIN page-level features")
+print("=" * 70)
 
-X_train, y_train, train_pages = (
+X_train_pages, y_train_pages, train_pages, train_writers = \
     create_page_features(
         X_train_patches,
+        y_train_patches,
         train_metadata
     )
-)
-
-print(
-    "Training page feature shape:",
-    X_train.shape
-)
-
-print(
-    "Training labels shape:",
-    y_train.shape
-)
 
 
-print("\nAggregating testing patches...")
+# ============================================================
+# CREATE TEST PAGE FEATURES
+# ============================================================
 
-X_test, y_test, test_pages = (
+print()
+print("=" * 70)
+print("Creating TEST page-level features")
+print("=" * 70)
+
+X_test_pages, y_test_pages, test_pages, test_writers = \
     create_page_features(
         X_test_patches,
+        y_test_patches,
         test_metadata
     )
-)
-
-print(
-    "Testing page feature shape:",
-    X_test.shape
-)
-
-print(
-    "Testing labels shape:",
-    y_test.shape
-)
 
 
 # ============================================================
-# PAGE-LEVEL SANITY CHECKS
+# PAGE-LEVEL SANITY CHECK
 # ============================================================
 
-train_page_count = len(train_pages)
-test_page_count = len(test_pages)
-
-print("\nPage-level sanity checks:")
+print()
+print("Page-level data:")
 
 print(
-    f"Training pages: {train_page_count}"
+    f"Train pages: {X_train_pages.shape}"
 )
 
 print(
-    f"Testing pages : {test_page_count}"
+    f"Test pages : {X_test_pages.shape}"
 )
 
-if train_page_count != 160:
+print(
+    f"Unique train pages: {len(train_pages)}"
+)
+
+print(
+    f"Unique test pages : {len(test_pages)}"
+)
+
+
+# Expected dataset structure
+if len(train_pages) != 160:
     raise ValueError(
-        f"Expected 160 training pages, "
-        f"but found {train_page_count}."
+        f"Expected 160 train pages, "
+        f"found {len(train_pages)}"
     )
 
-if test_page_count != 40:
+if len(test_pages) != 40:
     raise ValueError(
-        f"Expected 40 testing pages, "
-        f"but found {test_page_count}."
+        f"Expected 40 test pages, "
+        f"found {len(test_pages)}"
     )
-
-if X_train.shape[1] != 4096:
-    raise ValueError(
-        f"Expected 4096-dimensional AlexNet features, "
-        f"but found {X_train.shape[1]}."
-    )
-
-if X_test.shape[1] != 4096:
-    raise ValueError(
-        f"Expected 4096-dimensional AlexNet features, "
-        f"but found {X_test.shape[1]}."
-    )
-
-
-print("\nAll page-level checks passed.")
-
-print(
-    "\nFinal page-level feature shapes:"
-)
-
-print(
-    f"Training: {X_train.shape}"
-)
-
-print(
-    f"Testing : {X_test.shape}"
-)
 
 
 # ============================================================
@@ -408,102 +318,130 @@ print(
 
 classifiers = {
 
-    "SVM_RBF": Pipeline([
-        (
-            "scaler",
-            StandardScaler()
+    "SVM_RBF":
+        Pipeline([
+            (
+                "scaler",
+                StandardScaler()
+            ),
+            (
+                "classifier",
+                SVC(
+                    kernel="rbf",
+                    C=10,
+                    gamma="scale"
+                )
+            )
+        ]),
+
+    "SVM_LINEAR":
+        Pipeline([
+            (
+                "scaler",
+                StandardScaler()
+            ),
+            (
+                "classifier",
+                SVC(
+                    kernel="linear",
+                    C=1
+                )
+            )
+        ]),
+
+    "KNN_3":
+        Pipeline([
+            (
+                "scaler",
+                StandardScaler()
+            ),
+            (
+                "classifier",
+                KNeighborsClassifier(
+                    n_neighbors=3
+                )
+            )
+        ]),
+
+    "KNN_5":
+        Pipeline([
+            (
+                "scaler",
+                StandardScaler()
+            ),
+            (
+                "classifier",
+                KNeighborsClassifier(
+                    n_neighbors=5
+                )
+            )
+        ]),
+
+    "RandomForest":
+        RandomForestClassifier(
+            n_estimators=200,
+            random_state=42,
+            n_jobs=-1
         ),
 
-        (
-            "classifier",
-            SVC(
-                kernel="rbf",
-                C=10,
-                gamma="scale"
+    "LogisticRegression":
+        Pipeline([
+            (
+                "scaler",
+                StandardScaler()
+            ),
+            (
+                "classifier",
+                LogisticRegression(
+                    max_iter=3000,
+                    random_state=42
+                )
             )
-        )
-    ]),
+        ]),
 
+    "GaussianNB":
+        GaussianNB(),
 
-    "SVM_LINEAR": Pipeline([
-        (
-            "scaler",
-            StandardScaler()
+    "DecisionTree":
+        DecisionTreeClassifier(
+            max_depth=20,
+            random_state=42
         ),
 
-        (
-            "classifier",
-            SVC(
-                kernel="linear",
-                C=1
+    "MLP":
+        Pipeline([
+            (
+                "scaler",
+                StandardScaler()
+            ),
+            (
+                "classifier",
+                MLPClassifier(
+                    hidden_layer_sizes=(128,),
+                    max_iter=1000,
+                    random_state=42
+                )
             )
+        ]),
+
+    "AdaBoost":
+        AdaBoostClassifier(
+            n_estimators=200,
+            learning_rate=0.5,
+            random_state=42
         )
-    ]),
+}
 
 
-    "KNN_3": Pipeline([
-        (
-            "scaler",
-            StandardScaler()
-        ),
+# ============================================================
+# XGBOOST
+# ============================================================
 
-        (
-            "classifier",
-            KNeighborsClassifier(
-                n_neighbors=3
-            )
-        )
-    ]),
+try:
 
+    from xgboost import XGBClassifier
 
-    "KNN_5": Pipeline([
-        (
-            "scaler",
-            StandardScaler()
-        ),
-
-        (
-            "classifier",
-            KNeighborsClassifier(
-                n_neighbors=5
-            )
-        )
-    ]),
-
-
-    "RANDOM_FOREST": RandomForestClassifier(
-        n_estimators=200,
-        random_state=42,
-        n_jobs=-1
-    ),
-
-
-    "LOGISTIC_REGRESSION": Pipeline([
-        (
-            "scaler",
-            StandardScaler()
-        ),
-
-        (
-            "classifier",
-            LogisticRegression(
-                max_iter=3000,
-                random_state=42
-            )
-        )
-    ]),
-
-
-    "NAIVE_BAYES": GaussianNB(),
-
-
-    "DECISION_TREE": DecisionTreeClassifier(
-        max_depth=20,
-        random_state=42
-    ),
-
-
-    "XGBOOST": XGBClassifier(
+    classifiers["XGBoost"] = XGBClassifier(
         n_estimators=200,
         max_depth=6,
         learning_rate=0.05,
@@ -512,34 +450,18 @@ classifiers = {
         random_state=42,
         n_jobs=-1,
         eval_metric="mlogloss"
-    ),
-
-
-    "MLP": Pipeline([
-        (
-            "scaler",
-            StandardScaler()
-        ),
-
-        (
-            "classifier",
-            MLPClassifier(
-                hidden_layer_sizes=(128,),
-                max_iter=1000,
-                random_state=42
-            )
-        )
-    ]),
-
-
-    "ADABOOST": AdaBoostClassifier(
-        n_estimators=200,
-        learning_rate=0.5,
-        random_state=42
     )
-}
 
+except ImportError:
 
+    print()
+    print(
+        "WARNING: XGBoost is not installed."
+    )
+
+    print(
+        "XGBoost will be skipped."
+    )
 # ============================================================
 # TRAIN AND EVALUATE
 # ============================================================
@@ -556,158 +478,192 @@ for name, classifier in classifiers.items():
     )
     print("=" * 60)
 
+
     # --------------------------------------------------------
     # Train
     # --------------------------------------------------------
 
     classifier.fit(
-        X_train,
-        y_train
+        X_train_pages,
+        y_train_pages
     )
 
+
     # --------------------------------------------------------
-    # Predict
+    # TRAIN PREDICTIONS
     # --------------------------------------------------------
 
-    predictions = classifier.predict(
-        X_test
+    train_predictions = classifier.predict(
+        X_train_pages
     )
 
+
     # --------------------------------------------------------
-    # Metrics
+    # TEST PREDICTIONS
     # --------------------------------------------------------
 
-    accuracy = accuracy_score(
-        y_test,
-        predictions
+    test_predictions = classifier.predict(
+        X_test_pages
     )
 
-    precision = precision_score(
-        y_test,
-        predictions,
+
+    # --------------------------------------------------------
+    # TRAIN ACCURACY
+    # --------------------------------------------------------
+
+    train_accuracy = accuracy_score(
+        y_train_pages,
+        train_predictions
+    )
+
+
+    # --------------------------------------------------------
+    # TEST METRICS
+    # --------------------------------------------------------
+
+    test_accuracy = accuracy_score(
+        y_test_pages,
+        test_predictions
+    )
+
+    test_precision = precision_score(
+        y_test_pages,
+        test_predictions,
         average="macro",
         zero_division=0
     )
 
-    recall = recall_score(
-        y_test,
-        predictions,
+    test_recall = recall_score(
+        y_test_pages,
+        test_predictions,
         average="macro",
         zero_division=0
     )
 
-    f1 = f1_score(
-        y_test,
-        predictions,
+    test_f1 = f1_score(
+        y_test_pages,
+        test_predictions,
         average="macro",
         zero_division=0
     )
 
+
     # --------------------------------------------------------
-    # Print metrics
+    # PRINT RESULTS
     # --------------------------------------------------------
 
     print(
-        f"\nAccuracy : "
-        f"{accuracy * 100:.2f}%"
+        f"Train Accuracy : {train_accuracy:.4f}"
     )
 
     print(
-        f"Precision: "
-        f"{precision * 100:.2f}%"
+        f"Test Accuracy  : {test_accuracy:.4f}"
     )
 
     print(
-        f"Recall   : "
-        f"{recall * 100:.2f}%"
+        f"Test Precision : {test_precision:.4f}"
     )
 
     print(
-        f"F1-score : "
-        f"{f1 * 100:.2f}%"
+        f"Test Recall    : {test_recall:.4f}"
     )
-
-    # --------------------------------------------------------
-    # Classification report
-    # --------------------------------------------------------
-
-    print("\nClassification Report:")
 
     print(
-        classification_report(
-            y_test,
-            predictions,
-            zero_division=0
-        )
+        f"Test F1        : {test_f1:.4f}"
     )
 
-    # --------------------------------------------------------
-    # Save result
-    # --------------------------------------------------------
-
-    results.append(
-        {
-            "Classifier": name,
-            "Accuracy": accuracy,
-            "Precision": precision,
-            "Recall": recall,
-            "F1": f1
-        }
-    )
 
     # --------------------------------------------------------
-    # Confusion Matrix
+    # STORE RESULTS
+    # --------------------------------------------------------
+
+    results.append({
+
+        "Model": MODEL_NAME,
+
+        "Classifier": name,
+
+        "Train Accuracy": train_accuracy,
+
+        "Test Accuracy": test_accuracy,
+
+        "Test Precision": test_precision,
+
+        "Test Recall": test_recall,
+
+        "Test F1": test_f1
+    })
+
+
+    # --------------------------------------------------------
+    # CONFUSION MATRIX
     # --------------------------------------------------------
 
     cm = confusion_matrix(
-        y_test,
-        predictions
+        y_test_pages,
+        test_predictions
     )
+
+
+    # --------------------------------------------------------
+    # SAVE CONFUSION MATRIX CSV
+    # --------------------------------------------------------
+
+    cm_df = pd.DataFrame(
+        cm
+    )
+
+    cm_csv_path = (
+        RESULT_DIR /
+        f"confusion_matrix_{name}.csv"
+    )
+
+    cm_df.to_csv(
+        cm_csv_path,
+        index=False
+    )
+
+
+    # --------------------------------------------------------
+    # SAVE CONFUSION MATRIX PNG
+    # --------------------------------------------------------
 
     plt.figure(
-        figsize=(14, 12)
+        figsize=(12, 10)
     )
 
-    plt.imshow(
+    sns.heatmap(
         cm,
-        interpolation="nearest"
+        annot=True,
+        fmt="d",
+        cmap="Blues"
     )
 
     plt.title(
-        f"Confusion Matrix - {name}"
+        f"{MODEL_NAME} - {name} Confusion Matrix"
     )
 
     plt.xlabel(
-        "Predicted Writer"
+        "Predicted Label"
     )
 
     plt.ylabel(
-        "Actual Writer"
+        "True Label"
     )
-
-    plt.colorbar()
 
     plt.tight_layout()
 
-    confusion_path = (
-        CLASSIFIER_RESULTS_DIR /
-        f"{name}_confusion_matrix.png"
+    cm_png_path = (
+        RESULT_DIR /
+        f"confusion_matrix_{name}.png"
     )
 
     plt.savefig(
-        confusion_path,
-        dpi=200
+        cm_png_path,
+        dpi=300
     )
 
     plt.close()
-
-    print(
-        "\nConfusion matrix saved to:"
-    )
-
-    print(
-        confusion_path
-    )
 
 
 # ============================================================
@@ -718,16 +674,18 @@ results_df = pd.DataFrame(
     results
 )
 
+
+# Sort by test accuracy
 results_df = results_df.sort_values(
-    "Accuracy",
+    by="Test Accuracy",
     ascending=False
 )
 
 
-print("\n")
-print("=" * 60)
-print("FINAL CLASSIFIER COMPARISON")
-print("=" * 60)
+print()
+print("=" * 90)
+print("FINAL CLASSIFICATION RESULTS")
+print("=" * 90)
 
 print(
     results_df.to_string(
@@ -740,9 +698,14 @@ print(
 # SAVE RESULTS
 # ============================================================
 
+RESULT_DIR.mkdir(
+    parents=True,
+    exist_ok=True
+)
+
 results_path = (
-    CLASSIFIER_RESULTS_DIR /
-    "classifier_comparison.csv"
+    RESULT_DIR /
+    "classification_results.csv"
 )
 
 results_df.to_csv(
@@ -750,54 +713,69 @@ results_df.to_csv(
     index=False
 )
 
+
+# ============================================================
+# SAVE PAGE-LEVEL FEATURES
+# ============================================================
+
+np.save(
+    RESULT_DIR / "X_train_pages.npy",
+    X_train_pages
+)
+
+np.save(
+    RESULT_DIR / "y_train_pages.npy",
+    y_train_pages
+)
+
+np.save(
+    RESULT_DIR / "X_test_pages.npy",
+    X_test_pages
+)
+
+np.save(
+    RESULT_DIR / "y_test_pages.npy",
+    y_test_pages
+)
+
+
+# ============================================================
+# SAVE PAGE METADATA
+# ============================================================
+
+train_page_metadata = pd.DataFrame({
+    "page_id": train_pages,
+    "writer": train_writers,
+    "writer_id": y_train_pages
+})
+
+test_page_metadata = pd.DataFrame({
+    "page_id": test_pages,
+    "writer": test_writers,
+    "writer_id": y_test_pages
+})
+
+
+train_page_metadata.to_csv(
+    RESULT_DIR / "train_page_metadata.csv",
+    index=False
+)
+
+test_page_metadata.to_csv(
+    RESULT_DIR / "test_page_metadata.csv",
+    index=False
+)
+
+
+# ============================================================
+# COMPLETION
+# ============================================================
+
+print()
+print("=" * 70)
+print("CLASSICAL ML CLASSIFICATION COMPLETED")
+print("=" * 70)
+
 print(
-    "\nResults saved to:"
+    f"Results saved to: {RESULT_DIR}"
 )
-
-print(
-    results_path
-)
-
-
-# ============================================================
-# SAVE PAGE FEATURES
-# ============================================================
-
-np.save(
-    FEATURE_DIR /
-    "X_train_page.npy",
-    X_train
-)
-
-np.save(
-    FEATURE_DIR /
-    "y_train_page.npy",
-    y_train
-)
-
-np.save(
-    FEATURE_DIR /
-    "X_test_page.npy",
-    X_test
-)
-
-np.save(
-    FEATURE_DIR /
-    "y_test_page.npy",
-    y_test
-)
-
-
-print(
-    "\nPage-level feature files saved."
-)
-
-
-# ============================================================
-# END
-# ============================================================
-
-print("\n")
-print("=" * 60)
-print("DONE")
-print("=" * 60)

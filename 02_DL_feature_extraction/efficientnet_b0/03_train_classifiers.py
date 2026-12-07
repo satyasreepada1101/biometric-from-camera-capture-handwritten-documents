@@ -1,226 +1,315 @@
-
-# 03_train_classifiers.py
+# ============================================================
+# EfficientNet-B0 Feature Classification
+# ============================================================
 #
-# Purpose:
-#   1. Load AlexNet features
-#   2. Aggregate patches into page-level features
-#   3. Train classical ML classifiers
-#   4. Compare their performance
+# Input:
+#   features/X_train_patches.npy
+#   features/y_train_patches.npy
+#   features/X_test_patches.npy
+#   features/y_test_patches.npy
+#   features/train_patch_metadata.csv
+#   features/test_patch_metadata.csv
 #
-# AlexNet is NOT used here.
+# Output:
+#   classifier_results/
+#       efficientnet_b0_classification_results.csv
+#       confusion_matrix_<classifier>.csv
+#       confusion_matrix_<classifier>.png
+#       X_train_pages.npy
+#       y_train_pages.npy
+#       X_test_pages.npy
+#       y_test_pages.npy
+#       train_page_metadata.csv
+#       test_page_metadata.csv
+#
+# Dataset:
+#   200 pages
+#   40 writers
+#   160 train pages
+#   40 test pages
+#
+# NO VALIDATION SET
+# ============================================================
 
 
 from pathlib import Path
+import warnings
 
 import numpy as np
 import pandas as pd
+import matplotlib.pyplot as plt
+import seaborn as sns
 
-from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import Pipeline
 
 from sklearn.svm import SVC
 from sklearn.neighbors import KNeighborsClassifier
-from sklearn.ensemble import RandomForestClassifier
+from sklearn.ensemble import (
+    RandomForestClassifier,
+    AdaBoostClassifier
+)
 from sklearn.linear_model import LogisticRegression
 from sklearn.naive_bayes import GaussianNB
 from sklearn.tree import DecisionTreeClassifier
 from sklearn.neural_network import MLPClassifier
-from sklearn.ensemble import AdaBoostClassifier
-from xgboost import XGBClassifier
 
 from sklearn.metrics import (
     accuracy_score,
     precision_score,
     recall_score,
     f1_score,
-    classification_report,
     confusion_matrix
 )
 
-import matplotlib.pyplot as plt
+
+# ============================================================
+# XGBOOST
+# ============================================================
+
+try:
+    from xgboost import XGBClassifier
+    XGBOOST_AVAILABLE = True
+except ImportError:
+    XGBOOST_AVAILABLE = False
 
 
+warnings.filterwarnings("ignore")
 
-# CONFIGURATION
 
+# ============================================================
+# PATHS
+# ============================================================
+
+PROJECT_ROOT = Path("../../")
 
 FEATURE_DIR = Path("features")
 
-CLASSIFIER_RESULTS_DIR = Path(
-    "classifier_results"
-)
+# Same output structure as AlexNet
+RESULTS_DIR = Path("classifier_results")
 
-CLASSIFIER_RESULTS_DIR.mkdir(
+RESULTS_DIR.mkdir(
     parents=True,
     exist_ok=True
 )
 
 
+# ============================================================
+# EXPECTED FEATURE DIMENSION
+# ============================================================
 
+EXPECTED_FEATURE_DIM = 1280
+
+
+# ============================================================
 # LOAD PATCH FEATURES
+# ============================================================
 
-
-print("=" * 60)
-print("CLASSICAL MACHINE LEARNING")
-print("=" * 60)
-
-print("\nLoading EfficientNet-B0 features...")
+print("=" * 70)
+print("LOADING EFFICIENTNET-B0 FEATURES")
+print("=" * 70)
 
 
 X_train_patches = np.load(
-    FEATURE_DIR /
-    "X_train_patches.npy"
+    FEATURE_DIR / "X_train_patches.npy"
 )
 
 y_train_patches = np.load(
-    FEATURE_DIR /
-    "y_train_patches.npy"
+    FEATURE_DIR / "y_train_patches.npy"
 )
 
-
 X_test_patches = np.load(
-    FEATURE_DIR /
-    "X_test_patches.npy"
+    FEATURE_DIR / "X_test_patches.npy"
 )
 
 y_test_patches = np.load(
-    FEATURE_DIR /
-    "y_test_patches.npy"
+    FEATURE_DIR / "y_test_patches.npy"
 )
 
 
-
-# LOAD METADATA
-
+# ============================================================
+# LOAD PATCH METADATA
+# ============================================================
 
 train_metadata = pd.read_csv(
-    FEATURE_DIR /
-    "train_patch_metadata.csv"
+    FEATURE_DIR / "train_patch_metadata.csv"
 )
 
 test_metadata = pd.read_csv(
-    FEATURE_DIR /
-    "test_patch_metadata.csv"
+    FEATURE_DIR / "test_patch_metadata.csv"
 )
 
 
+# ============================================================
+# BASIC CHECKS
+# ============================================================
 
-# PAGE FEATURE AGGREGATION
+print("\nPatch feature shapes:")
+print("Train:", X_train_patches.shape)
+print("Test :", X_test_patches.shape)
+
+print("\nMetadata shapes:")
+print("Train:", train_metadata.shape)
+print("Test :", test_metadata.shape)
 
 
-def create_page_features(
-    X_patches,
-    metadata
-):
-    """
-    Combine all patch features belonging to
-    the same original page.
+if X_train_patches.shape[1] != EXPECTED_FEATURE_DIM:
 
-    Mean pooling is used:
-
-        page_feature =
-            mean(all patch features)
-    """
-
-    # --------------------------------------------------------
-    # Extract original page from patch filename.
-    #
-    # Example:
-    #
-    # page_1_patch_01.jpg
-    #
-    # becomes:
-    #
-    # page_1
-    # --------------------------------------------------------
-
-    metadata = metadata.copy()
-
-    metadata["page_key"] = (
-        metadata["patch_path"]
-        .apply(
-            lambda x:
-            Path(x).name.rsplit(
-                "_patch_",
-                1
-            )[0]
-        )
+    raise ValueError(
+        f"Expected train feature dimension "
+        f"{EXPECTED_FEATURE_DIM}, "
+        f"found {X_train_patches.shape[1]}"
     )
 
+
+if X_test_patches.shape[1] != EXPECTED_FEATURE_DIM:
+
+    raise ValueError(
+        f"Expected test feature dimension "
+        f"{EXPECTED_FEATURE_DIM}, "
+        f"found {X_test_patches.shape[1]}"
+    )
+
+
+required_columns = [
+    "writer_id",
+    "writer",
+    "page",
+    "split",
+    "patch_path"
+]
+
+
+for column in required_columns:
+
+    if column not in train_metadata.columns:
+
+        raise ValueError(
+            f"Missing column '{column}' "
+            f"in train metadata"
+        )
+
+    if column not in test_metadata.columns:
+
+        raise ValueError(
+            f"Missing column '{column}' "
+            f"in test metadata"
+        )
+
+
+if len(X_train_patches) != len(train_metadata):
+
+    raise ValueError(
+        "Number of train features does not "
+        "match train metadata"
+    )
+
+
+if len(X_test_patches) != len(test_metadata):
+
+    raise ValueError(
+        "Number of test features does not "
+        "match test metadata"
+    )
+
+
+# ============================================================
+# PAGE-LEVEL FEATURE CREATION
+# ============================================================
+
+def create_page_features(
+    patch_features,
+    patch_labels,
+    metadata
+):
+
+    """
+    Mean-pool all patch features belonging
+    to the same writer + page.
+
+    IMPORTANT:
+    Page numbers repeat across writers.
+
+    Therefore:
+        writer_id + writer + page
+
+    is used to uniquely identify a page.
+    """
+
     page_features = []
-
     page_labels = []
-
     page_names = []
 
-    # --------------------------------------------------------
-    # Group patches belonging to each page.
-    # --------------------------------------------------------
 
     grouped = metadata.groupby(
-        ["writer_id", "writer", "page_key"],
+        [
+            "writer_id",
+            "writer",
+            "page"
+        ],
         sort=False
     )
 
-    # --------------------------------------------------------
-    # Important:
-    #
-    # X_patches and metadata have the same order because
-    # they were generated together in script 02.
-    #
-    # Therefore we can use the DataFrame row positions.
-    # --------------------------------------------------------
-
-    metadata = metadata.reset_index(
-        drop=True
-    )
 
     for (
         writer_id,
         writer,
-        page_key
+        page
     ), group in grouped:
 
         indices = group.index.to_numpy()
 
-        # --------------------------------------------
-        # Get features belonging to this page
-        # --------------------------------------------
 
-        page_patch_features = (
-            X_patches[indices]
+        # ----------------------------------------------------
+        # Mean-pool all patches belonging to this page
+        # ----------------------------------------------------
+
+        page_feature = patch_features[
+            indices
+        ].mean(
+            axis=0
         )
 
-        # --------------------------------------------
-        # Mean pooling
-        # --------------------------------------------
-
-        page_feature = (
-            page_patch_features.mean(
-                axis=0
-            )
-        )
 
         page_features.append(
             page_feature
         )
 
+
+        # ----------------------------------------------------
+        # Writer label
+        # ----------------------------------------------------
+
         page_labels.append(
-            writer_id
+            int(writer_id)
         )
+
+
+        # ----------------------------------------------------
+        # Unique page name
+        # ----------------------------------------------------
 
         page_names.append(
-            f"{writer}/{page_key}"
+            f"{writer}/page_{page}"
         )
 
-    page_features = np.array(
-        page_features
+
+    page_features = np.asarray(
+        page_features,
+        dtype=np.float32
     )
 
-    page_labels = np.array(
+
+    page_labels = np.asarray(
         page_labels,
         dtype=np.int64
     )
+
+
+    page_names = np.asarray(
+        page_names
+    )
+
 
     return (
         page_features,
@@ -229,76 +318,114 @@ def create_page_features(
     )
 
 
-
+# ============================================================
 # CREATE PAGE-LEVEL FEATURES
+# ============================================================
+
+print("\n" + "=" * 70)
+print("CREATING PAGE-LEVEL FEATURES")
+print("=" * 70)
 
 
-print("\nAggregating training patches...")
+(
+    X_train_pages,
+    y_train_pages,
+    train_page_names
+) = create_page_features(
+    X_train_patches,
+    y_train_patches,
+    train_metadata
+)
 
-X_train, y_train, train_pages = (
-    create_page_features(
-        X_train_patches,
-        train_metadata
+
+(
+    X_test_pages,
+    y_test_pages,
+    test_page_names
+) = create_page_features(
+    X_test_patches,
+    y_test_patches,
+    test_metadata
+)
+
+
+# ============================================================
+# PAGE COUNT CHECK
+# ============================================================
+
+print("\nPage-level feature shapes:")
+
+print(
+    "Train pages:",
+    X_train_pages.shape
+)
+
+print(
+    "Test pages :",
+    X_test_pages.shape
+)
+
+
+EXPECTED_TRAIN_PAGES = 160
+EXPECTED_TEST_PAGES = 40
+
+
+if X_train_pages.shape[0] != EXPECTED_TRAIN_PAGES:
+
+    raise ValueError(
+        f"Expected {EXPECTED_TRAIN_PAGES} "
+        f"train pages, found "
+        f"{X_train_pages.shape[0]}"
     )
-)
-
-print(
-    "Training page feature shape:",
-    X_train.shape
-)
-
-print(
-    "Training labels shape:",
-    y_train.shape
-)
 
 
-print("\nAggregating testing patches...")
+if X_test_pages.shape[0] != EXPECTED_TEST_PAGES:
 
-X_test, y_test, test_pages = (
-    create_page_features(
-        X_test_patches,
-        test_metadata
+    raise ValueError(
+        f"Expected {EXPECTED_TEST_PAGES} "
+        f"test pages, found "
+        f"{X_test_pages.shape[0]}"
     )
-)
-
-print(
-    "Testing page feature shape:",
-    X_test.shape
-)
-
-print(
-    "Testing labels shape:",
-    y_test.shape
-)
 
 
+if X_train_pages.shape[1] != EXPECTED_FEATURE_DIM:
 
-# EXPECTED SHAPES
-
-
-print("\nExpected:")
-print(
-    "Training: approximately 160 pages × 1280"
-)
-
-print(
-    "Testing: approximately 40 pages × 1280"
-)
+    raise ValueError(
+        f"Expected {EXPECTED_FEATURE_DIM}-D "
+        f"page features, found "
+        f"{X_train_pages.shape[1]}"
+    )
 
 
+if X_test_pages.shape[1] != EXPECTED_FEATURE_DIM:
 
+    raise ValueError(
+        f"Expected {EXPECTED_FEATURE_DIM}-D "
+        f"page features, found "
+        f"{X_test_pages.shape[1]}"
+    )
+
+
+print("\nPage counts verified:")
+print("Train pages:", len(X_train_pages))
+print("Test pages :", len(X_test_pages))
+
+
+# ============================================================
 # CLASSIFIERS
-
+# ============================================================
 
 classifiers = {
+
+    # --------------------------------------------------------
+    # SVM RBF
+    # --------------------------------------------------------
 
     "SVM_RBF": Pipeline([
         (
             "scaler",
             StandardScaler()
         ),
-
         (
             "classifier",
             SVC(
@@ -310,12 +437,15 @@ classifiers = {
     ]),
 
 
+    # --------------------------------------------------------
+    # SVM LINEAR
+    # --------------------------------------------------------
+
     "SVM_LINEAR": Pipeline([
         (
             "scaler",
             StandardScaler()
         ),
-
         (
             "classifier",
             SVC(
@@ -326,12 +456,15 @@ classifiers = {
     ]),
 
 
+    # --------------------------------------------------------
+    # KNN 3
+    # --------------------------------------------------------
+
     "KNN_3": Pipeline([
         (
             "scaler",
             StandardScaler()
         ),
-
         (
             "classifier",
             KNeighborsClassifier(
@@ -341,12 +474,15 @@ classifiers = {
     ]),
 
 
+    # --------------------------------------------------------
+    # KNN 5
+    # --------------------------------------------------------
+
     "KNN_5": Pipeline([
         (
             "scaler",
             StandardScaler()
         ),
-
         (
             "classifier",
             KNeighborsClassifier(
@@ -356,19 +492,26 @@ classifiers = {
     ]),
 
 
-    "RANDOM_FOREST": RandomForestClassifier(
+    # --------------------------------------------------------
+    # RANDOM FOREST
+    # --------------------------------------------------------
+
+    "RandomForest": RandomForestClassifier(
         n_estimators=200,
         random_state=42,
         n_jobs=-1
     ),
 
 
-    "LOGISTIC_REGRESSION": Pipeline([
+    # --------------------------------------------------------
+    # LOGISTIC REGRESSION
+    # --------------------------------------------------------
+
+    "LogisticRegression": Pipeline([
         (
             "scaler",
             StandardScaler()
         ),
-
         (
             "classifier",
             LogisticRegression(
@@ -377,235 +520,377 @@ classifiers = {
             )
         )
     ]),
-            "NAIVE_BAYES": GaussianNB(),
 
-"DECISION_TREE": DecisionTreeClassifier(
-    max_depth=20,
-    random_state=42
-),
 
-"XGBOOST": XGBClassifier(
-    n_estimators=200,
-    max_depth=6,
-    learning_rate=0.05,
-    subsample=0.8,
-    colsample_bytree=0.8,
-    random_state=42,
-    n_jobs=-1,
-    eval_metric="mlogloss"
-),
+    # --------------------------------------------------------
+    # GAUSSIAN NAIVE BAYES
+    # --------------------------------------------------------
 
-"MLP": Pipeline([
-    (
-        "scaler",
-        StandardScaler()
+    "GaussianNB": GaussianNB(),
+
+
+    # --------------------------------------------------------
+    # DECISION TREE
+    # --------------------------------------------------------
+
+    "DecisionTree": DecisionTreeClassifier(
+        max_depth=20,
+        random_state=42
     ),
-    (
-        "classifier",
-        MLPClassifier(
-            hidden_layer_sizes=(128,),
-            max_iter=1000,
-            random_state=42
-        )
-    )
-]),
 
-"ADABOOST": AdaBoostClassifier(
-    n_estimators=200,
-    learning_rate=0.5,
-    random_state=42
-)
+
+    # --------------------------------------------------------
+    # MLP
+    # --------------------------------------------------------
+
+    "MLP": Pipeline([
+        (
+            "scaler",
+            StandardScaler()
+        ),
+        (
+            "classifier",
+            MLPClassifier(
+                hidden_layer_sizes=(128,),
+                max_iter=1000,
+                random_state=42
+            )
+        )
+    ]),
+
+
+    # --------------------------------------------------------
+    # ADABOOST
+    # --------------------------------------------------------
+
+    "AdaBoost": AdaBoostClassifier(
+        n_estimators=200,
+        learning_rate=0.5,
+        random_state=42
+    )
 }
 
 
+# ============================================================
+# XGBOOST
+# ============================================================
 
-# TRAIN AND EVALUATE
+if XGBOOST_AVAILABLE:
+
+    classifiers["XGBoost"] = XGBClassifier(
+
+        n_estimators=200,
+
+        max_depth=6,
+
+        learning_rate=0.05,
+
+        subsample=0.8,
+
+        colsample_bytree=0.8,
+
+        random_state=42,
+
+        n_jobs=-1,
+
+        eval_metric="mlogloss"
+    )
+
+else:
+
+    print(
+        "\nWARNING: XGBoost is not installed."
+    )
+
+    print(
+        "XGBoost will be skipped."
+    )
+
+
+# ============================================================
+# TRAIN + EVALUATE
+# ============================================================
+
+print("\n" + "=" * 70)
+print("TRAINING CLASSIFIERS")
+print("=" * 70)
 
 
 results = []
 
 
-for name, classifier in classifiers.items():
+for classifier_name, classifier in classifiers.items():
 
-    print("\n")
-    print("=" * 60)
+    print("\n" + "-" * 70)
+
     print(
-        f"TRAINING: {name}"
+        f"Training: {classifier_name}"
     )
-    print("=" * 60)
 
-    # --------------------------------------------------------
-    # Train
-    # --------------------------------------------------------
+    print("-" * 70)
+
+
+    # ========================================================
+    # TRAIN
+    # ========================================================
 
     classifier.fit(
-        X_train,
-        y_train
+        X_train_pages,
+        y_train_pages
     )
 
-    # --------------------------------------------------------
-    # Predict
-    # --------------------------------------------------------
 
-    predictions = classifier.predict(
-        X_test
+    # ========================================================
+    # TRAIN PREDICTIONS
+    # ========================================================
+
+    train_predictions = classifier.predict(
+        X_train_pages
     )
 
-    # --------------------------------------------------------
-    # Metrics
-    # --------------------------------------------------------
 
-    accuracy = accuracy_score(
-        y_test,
-        predictions
+    # ========================================================
+    # TEST PREDICTIONS
+    # ========================================================
+
+    test_predictions = classifier.predict(
+        X_test_pages
     )
 
-    precision = precision_score(
-        y_test,
-        predictions,
+
+    # ========================================================
+    # TRAIN ACCURACY
+    # ========================================================
+
+    train_accuracy = accuracy_score(
+        y_train_pages,
+        train_predictions
+    )
+
+
+    # ========================================================
+    # TEST METRICS
+    # ========================================================
+
+    test_accuracy = accuracy_score(
+        y_test_pages,
+        test_predictions
+    )
+
+
+    test_precision = precision_score(
+        y_test_pages,
+        test_predictions,
         average="macro",
         zero_division=0
     )
 
-    recall = recall_score(
-        y_test,
-        predictions,
+
+    test_recall = recall_score(
+        y_test_pages,
+        test_predictions,
         average="macro",
         zero_division=0
     )
 
-    f1 = f1_score(
-        y_test,
-        predictions,
+
+    test_f1 = f1_score(
+        y_test_pages,
+        test_predictions,
         average="macro",
         zero_division=0
     )
 
-    # --------------------------------------------------------
-    # Print
-    # --------------------------------------------------------
+
+    # ========================================================
+    # PRINT RESULTS
+    # ========================================================
 
     print(
-        f"\nAccuracy : "
-        f"{accuracy * 100:.2f}%"
-    )
-
-    print(
-        f"Precision: "
-        f"{precision * 100:.2f}%"
+        f"Train Accuracy : "
+        f"{train_accuracy:.4f}"
     )
 
     print(
-        f"Recall   : "
-        f"{recall * 100:.2f}%"
+        f"Test Accuracy  : "
+        f"{test_accuracy:.4f}"
     )
 
     print(
-        f"F1-score : "
-        f"{f1 * 100:.2f}%"
+        f"Test Precision : "
+        f"{test_precision:.4f}"
     )
-
-    # --------------------------------------------------------
-    # Classification report
-    # --------------------------------------------------------
-
-    print("\nClassification Report:")
 
     print(
-        classification_report(
-            y_test,
-            predictions,
-            zero_division=0
-        )
+        f"Test Recall    : "
+        f"{test_recall:.4f}"
     )
 
-    # --------------------------------------------------------
-    # Save result
-    # --------------------------------------------------------
-
-    results.append(
-        {
-            "Classifier": name,
-            "Accuracy": accuracy,
-            "Precision": precision,
-            "Recall": recall,
-            "F1": f1
-        }
+    print(
+        f"Test F1        : "
+        f"{test_f1:.4f}"
     )
 
-    # --------------------------------------------------------
-    # Confusion Matrix
-    # --------------------------------------------------------
+
+    # ========================================================
+    # SAVE RESULT
+    # ========================================================
+
+    results.append({
+
+        "Model":
+            "EfficientNet-B0",
+
+        "Classifier":
+            classifier_name,
+
+        "Train Accuracy":
+            train_accuracy,
+
+        "Test Accuracy":
+            test_accuracy,
+
+        "Test Precision":
+            test_precision,
+
+        "Test Recall":
+            test_recall,
+
+        "Test F1":
+            test_f1
+    })
+
+
+    # ========================================================
+    # CONFUSION MATRIX
+    # ========================================================
 
     cm = confusion_matrix(
-        y_test,
-        predictions
+        y_test_pages,
+        test_predictions
     )
+
+
+    # --------------------------------------------------------
+    # Save confusion matrix CSV
+    # --------------------------------------------------------
+
+    cm_df = pd.DataFrame(
+        cm
+    )
+
+
+    cm_csv_path = (
+        RESULTS_DIR /
+        f"confusion_matrix_{classifier_name}.csv"
+    )
+
+
+    cm_df.to_csv(
+        cm_csv_path,
+        index=False
+    )
+
+
+    # --------------------------------------------------------
+    # Save confusion matrix PNG
+    # --------------------------------------------------------
 
     plt.figure(
         figsize=(14, 12)
     )
 
-    plt.imshow(
+
+    sns.heatmap(
         cm,
-        interpolation="nearest"
+        cmap="Blues",
+        annot=False,
+        fmt="d",
+        cbar=True
     )
 
+
     plt.title(
-        f"Confusion Matrix - {name}"
+        f"EfficientNet-B0 - {classifier_name}"
     )
+
 
     plt.xlabel(
         "Predicted Writer"
     )
 
+
     plt.ylabel(
-        "Actual Writer"
+        "True Writer"
     )
 
-    plt.colorbar()
 
     plt.tight_layout()
 
-    confusion_path = (
-        CLASSIFIER_RESULTS_DIR /
-        f"{name}_confusion_matrix.png"
+
+    cm_png_path = (
+        RESULTS_DIR /
+        f"confusion_matrix_{classifier_name}.png"
     )
 
+
     plt.savefig(
-        confusion_path,
-        dpi=200
+        cm_png_path,
+        dpi=300,
+        bbox_inches="tight"
     )
+
 
     plt.close()
 
-    print(
-        f"Confusion matrix saved to:"
-    )
 
-    print(
-        confusion_path
-    )
-
-
-
-# RESULTS TABLE
-
+# ============================================================
+# RESULTS DATAFRAME
+# ============================================================
 
 results_df = pd.DataFrame(
     results
 )
 
+
+# ============================================================
+# SORT BY TEST ACCURACY
+# ============================================================
+
 results_df = results_df.sort_values(
-    "Accuracy",
+    by="Test Accuracy",
     ascending=False
 )
 
 
-print("\n")
-print("=" * 60)
-print("FINAL CLASSIFIER COMPARISON")
-print("=" * 60)
+# ============================================================
+# SAVE RESULTS
+# ============================================================
+
+results_path = (
+    RESULTS_DIR /
+    "efficientnet_b0_classification_results.csv"
+)
+
+
+results_df.to_csv(
+    results_path,
+    index=False
+)
+
+
+# ============================================================
+# PRINT FINAL RESULTS
+# ============================================================
+
+print("\n" + "=" * 70)
+
+print(
+    "EFFICIENTNET-B0 FINAL RESULTS"
+)
+
+print("=" * 70)
+
 
 print(
     results_df.to_string(
@@ -614,68 +899,122 @@ print(
 )
 
 
-
-# SAVE RESULTS
-
-
-results_path = (
-    CLASSIFIER_RESULTS_DIR /
-    "classifier_comparison.csv"
-)
-
-results_df.to_csv(
-    results_path,
-    index=False
-)
-
-print(
-    f"\nResults saved to:"
-)
+print("\nResults saved to:")
 
 print(
     results_path
 )
 
 
+# ============================================================
+# SAVE PAGE-LEVEL FEATURES
+# ============================================================
 
-# SAVE PAGE FEATURES
+print("\n" + "=" * 70)
+print("SAVING PAGE-LEVEL FEATURES")
+print("=" * 70)
 
 
 np.save(
-    FEATURE_DIR /
-    "X_train_page.npy",
-    X_train
+    RESULTS_DIR /
+    "X_train_pages.npy",
+    X_train_pages
 )
 
-np.save(
-    FEATURE_DIR /
-    "y_train_page.npy",
-    y_train
-)
 
 np.save(
-    FEATURE_DIR /
-    "X_test_page.npy",
-    X_test
+    RESULTS_DIR /
+    "y_train_pages.npy",
+    y_train_pages
 )
 
+
 np.save(
-    FEATURE_DIR /
-    "y_test_page.npy",
-    y_test
+    RESULTS_DIR /
+    "X_test_pages.npy",
+    X_test_pages
+)
+
+
+np.save(
+    RESULTS_DIR /
+    "y_test_pages.npy",
+    y_test_pages
 )
 
 
 print(
-    "\nPage-level feature files saved."
+    "Saved X_train_pages.npy"
+)
+
+print(
+    "Saved y_train_pages.npy"
+)
+
+print(
+    "Saved X_test_pages.npy"
+)
+
+print(
+    "Saved y_test_pages.npy"
 )
 
 
+# ============================================================
+# SAVE PAGE METADATA
+# ============================================================
 
-# END
+train_page_metadata = pd.DataFrame({
+
+    "page_name":
+        train_page_names,
+
+    "writer_id":
+        y_train_pages
+})
 
 
-print("\n")
-print("=" * 60)
-print("DONE")
-print("=" * 60)
+test_page_metadata = pd.DataFrame({
+
+    "page_name":
+        test_page_names,
+
+    "writer_id":
+        y_test_pages
+})
+
+
+train_page_metadata.to_csv(
+    RESULTS_DIR /
+    "train_page_metadata.csv",
+    index=False
+)
+
+
+test_page_metadata.to_csv(
+    RESULTS_DIR /
+    "test_page_metadata.csv",
+    index=False
+)
+
+
+print(
+    "Saved train_page_metadata.csv"
+)
+
+print(
+    "Saved test_page_metadata.csv"
+)
+
+
+# ============================================================
+# DONE
+# ============================================================
+
+print("\n" + "=" * 70)
+
+print(
+    "EFFICIENTNET-B0 CLASSIFICATION COMPLETE"
+)
+
+print("=" * 70)
