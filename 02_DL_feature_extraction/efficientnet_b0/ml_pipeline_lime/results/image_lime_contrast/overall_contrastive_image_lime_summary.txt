@@ -1,0 +1,30 @@
+EFFICIENTNET-B0 CONTRASTIVE IMAGE LIME ERROR ANALYSIS
+======================================================================
+
+Classifier: LogisticRegression
+Train accuracy: 100.00%
+Test accuracy: 77.50%
+Correct test pages: 31 / 40
+Incorrect test pages: 9 / 40
+
+CONTRASTIVE DEFINITION
+----------------------------------------------------------------------
+Contrastive score = Predicted-writer LIME weight - Actual-writer LIME weight
+Positive = favors predicted writer
+Negative = favors actual writer
+
+SUCCESSFULLY PROCESSED PAGES
+----------------------------------------------------------------------
+AF/page_5.jpg | Actual=6 | Predicted=20 | Retained=12 | Predicted-favored=11 | Actual-favored=1
+AG/page_4.jpg | Actual=7 | Predicted=20 | Retained=12 | Predicted-favored=10 | Actual-favored=2
+AI/page_4.jpg | Actual=9 | Predicted=21 | Retained=16 | Predicted-favored=13 | Actual-favored=3
+E/page_1.jpg | Actual=18 | Predicted=3 | Retained=16 | Predicted-favored=16 | Actual-favored=0
+G/page_5.jpg | Actual=20 | Predicted=4 | Retained=16 | Predicted-favored=12 | Actual-favored=4
+H/page_1.jpg | Actual=21 | Predicted=18 | Retained=12 | Predicted-favored=5 | Actual-favored=7
+I/page_4.jpg | Actual=22 | Predicted=31 | Retained=16 | Predicted-favored=12 | Actual-favored=4
+R/page_5.jpg | Actual=31 | Predicted=17 | Retained=12 | Predicted-favored=10 | Actual-favored=2
+W/page_3.jpg | Actual=36 | Predicted=35 | Retained=16 | Predicted-favored=4 | Actual-favored=12
+
+PROCESSING ERRORS
+----------------------------------------------------------------------
+None

@@ -1,0 +1,11 @@
+======================================================================
+EfficientNet-B0 - Tabular LIME Summary
+======================================================================
+
+Best classifier: LogisticRegression
+Recorded test accuracy: 0.775000
+Verified test accuracy: 0.775000
+Train feature shape: (160, 1280)
+Test feature shape: (40, 1280)
+Number of test pages: 40
+

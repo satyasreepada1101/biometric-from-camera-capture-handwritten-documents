@@ -1,0 +1,101 @@
+CONTRASTIVE IMAGE LIME ANALYSIS
+======================================================================
+
+Model: EfficientNet-B0
+Classifier: LogisticRegression
+Page: E/page_1.jpg
+Actual writer: 18
+Predicted writer: 3
+Actual LIME class index: 18
+Predicted LIME class index: 3
+Image size: (1190, 1517)
+Geometric patches: 16
+Retained patches: 16
+Retained patch numbers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+
+CONTRASTIVE DEFINITION
+----------------------------------------------------------------------
+Contrastive score = Predicted-writer LIME weight - Actual-writer LIME weight
+
+Positive score: patch favors the predicted writer.
+Negative score: patch favors the actual writer.
+
+PATCH-WISE CONTRASTIVE RESULTS
+----------------------------------------------------------------------
+Patch 01: Actual=+0.005073 | Predicted=+0.040592 | Contrast=+0.035519
+Patch 05: Actual=+0.004841 | Predicted=+0.038936 | Contrast=+0.034095
+Patch 11: Actual=+0.003678 | Predicted=+0.030126 | Contrast=+0.026447
+Patch 04: Actual=+0.000264 | Predicted=+0.025372 | Contrast=+0.025108
+Patch 07: Actual=+0.003478 | Predicted=+0.024233 | Contrast=+0.020755
+Patch 02: Actual=+0.004461 | Predicted=+0.024239 | Contrast=+0.019779
+Patch 15: Actual=+0.004223 | Predicted=+0.023754 | Contrast=+0.019531
+Patch 06: Actual=+0.005462 | Predicted=+0.024487 | Contrast=+0.019025
+Patch 14: Actual=+0.003470 | Predicted=+0.020601 | Contrast=+0.017131
+Patch 10: Actual=+0.004463 | Predicted=+0.020738 | Contrast=+0.016275
+Patch 09: Actual=+0.003869 | Predicted=+0.019021 | Contrast=+0.015152
+Patch 03: Actual=+0.002707 | Predicted=+0.016191 | Contrast=+0.013484
+Patch 13: Actual=+0.004642 | Predicted=+0.017247 | Contrast=+0.012605
+Patch 12: Actual=-0.000368 | Predicted=+0.006548 | Contrast=+0.006916
+Patch 16: Actual=+0.000720 | Predicted=+0.004152 | Contrast=+0.003432
+Patch 08: Actual=-0.000839 | Predicted=+0.001169 | Contrast=+0.002008
+
+PATCHES FAVORING PREDICTED WRITER
+----------------------------------------------------------------------
+Patch 01: Contrast=+0.035519
+Patch 05: Contrast=+0.034095
+Patch 11: Contrast=+0.026447
+Patch 04: Contrast=+0.025108
+Patch 07: Contrast=+0.020755
+Patch 02: Contrast=+0.019779
+Patch 15: Contrast=+0.019531
+Patch 06: Contrast=+0.019025
+Patch 14: Contrast=+0.017131
+Patch 10: Contrast=+0.016275
+Patch 09: Contrast=+0.015152
+Patch 03: Contrast=+0.013484
+Patch 13: Contrast=+0.012605
+Patch 12: Contrast=+0.006916
+Patch 16: Contrast=+0.003432
+Patch 08: Contrast=+0.002008
+
+PATCHES FAVORING ACTUAL WRITER
+----------------------------------------------------------------------
+No patches favored the actual writer.
+
+RAW ACTUAL-WRITER LIME WEIGHTS
+----------------------------------------------------------------------
+Patch 01: +0.005073
+Patch 02: +0.004461
+Patch 03: +0.002707
+Patch 04: +0.000264
+Patch 05: +0.004841
+Patch 06: +0.005462
+Patch 07: +0.003478
+Patch 08: -0.000839
+Patch 09: +0.003869
+Patch 10: +0.004463
+Patch 11: +0.003678
+Patch 12: -0.000368
+Patch 13: +0.004642
+Patch 14: +0.003470
+Patch 15: +0.004223
+Patch 16: +0.000720
+
+RAW PREDICTED-WRITER LIME WEIGHTS
+----------------------------------------------------------------------
+Patch 01: +0.040592
+Patch 02: +0.024239
+Patch 03: +0.016191
+Patch 04: +0.025372
+Patch 05: +0.038936
+Patch 06: +0.024487
+Patch 07: +0.024233
+Patch 08: +0.001169
+Patch 09: +0.019021
+Patch 10: +0.020738
+Patch 11: +0.030126
+Patch 12: +0.006548
+Patch 13: +0.017247
+Patch 14: +0.020601
+Patch 15: +0.023754
+Patch 16: +0.004152

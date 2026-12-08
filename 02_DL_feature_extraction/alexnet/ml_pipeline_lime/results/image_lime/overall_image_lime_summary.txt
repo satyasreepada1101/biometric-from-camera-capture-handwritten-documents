@@ -1,0 +1,26 @@
+ALEXNET IMAGE LIME ERROR ANALYSIS
+======================================================================
+
+Random Forest train accuracy: 100.00%
+Random Forest test accuracy: 70.00%
+Correct test pages: 28 / 40
+Incorrect test pages: 12 / 40
+
+SUCCESSFULLY PROCESSED PAGES
+----------------------------------------------------------------------
+AB/page_5.jpg | Actual=2 | Predicted=35 | Retained patches=12 | Positive=12 | Negative=0
+AE/page_5.jpg | Actual=5 | Predicted=36 | Retained patches=16 | Positive=15 | Negative=1
+AF/page_5.jpg | Actual=6 | Predicted=3 | Retained patches=12 | Positive=11 | Negative=1
+AG/page_4.jpg | Actual=7 | Predicted=28 | Retained patches=12 | Positive=9 | Negative=3
+AI/page_4.jpg | Actual=9 | Predicted=23 | Retained patches=16 | Positive=15 | Negative=1
+C/page_4.jpg | Actual=16 | Predicted=17 | Retained patches=12 | Positive=11 | Negative=1
+E/page_1.jpg | Actual=18 | Predicted=23 | Retained patches=16 | Positive=13 | Negative=3
+G/page_5.jpg | Actual=20 | Predicted=4 | Retained patches=16 | Positive=15 | Negative=1
+L/page_2.jpg | Actual=25 | Predicted=35 | Retained patches=16 | Positive=15 | Negative=1
+O/page_1.jpg | Actual=28 | Predicted=34 | Retained patches=16 | Positive=16 | Negative=0
+T/page_1.jpg | Actual=33 | Predicted=23 | Retained patches=16 | Positive=14 | Negative=2
+V/page_5.jpg | Actual=35 | Predicted=25 | Retained patches=16 | Positive=15 | Negative=1
+
+PROCESSING ERRORS
+----------------------------------------------------------------------
+None

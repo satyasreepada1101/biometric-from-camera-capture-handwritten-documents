@@ -1,0 +1,20 @@
+ALEXNET LIME EXPLANATION
+============================================================
+
+Sample index: 0
+Actual writer: 0
+Predicted writer: 0
+Best classifier: RandomForest
+
+Top LIME features:
+------------------------------------------------------------
+AlexNet_Feature_3397 <= 0.00: -0.008188
+AlexNet_Feature_912 <= 0.00: 0.004895
+AlexNet_Feature_3694 <= 0.00: -0.003315
+AlexNet_Feature_2531 <= 0.00: 0.003143
+AlexNet_Feature_2812 <= 0.00: -0.002931
+AlexNet_Feature_645 <= 0.00: -0.002831
+AlexNet_Feature_3795 <= 0.00: -0.002717
+AlexNet_Feature_3595 <= 0.00: -0.002305
+AlexNet_Feature_3782 <= 0.00: -0.001549
+AlexNet_Feature_3363 <= 0.00: 0.001200
