@@ -1906,6 +1906,11 @@ for error_number, sample_index in enumerate(
     )
 
 
+    if max_weight == 0:
+
+        max_weight = 1.0
+
+
     # ========================================================
     # APPLY GREEN / RED
     # ========================================================
