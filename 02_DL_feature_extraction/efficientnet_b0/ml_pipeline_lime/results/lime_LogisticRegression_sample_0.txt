@@ -1,0 +1,25 @@
+EFFICIENTNET-B0 TABULAR LIME EXPLANATION
+======================================================================
+
+Page name: A/page_page_1.jpg
+Sample index: 0
+Actual writer: 0
+Predicted writer: 0
+Classifier: LogisticRegression
+Stored test accuracy: 0.775000
+Verified test accuracy: 0.775000
+
+======================================================================
+TOP LIME FEATURES
+======================================================================
+
+01. EfficientNet_Feature_603 > -0.00 : +0.00408766
+02. EfficientNet_Feature_249 > -0.10 : +0.00366114
+03. EfficientNet_Feature_214 > 0.03 : +0.00342136
+04. EfficientNet_Feature_1262 > -0.08 : +0.00323841
+05. EfficientNet_Feature_127 <= -0.10 : +0.00321921
+06. EfficientNet_Feature_35 > 0.18 : +0.00308648
+07. EfficientNet_Feature_1108 > 0.30 : +0.00292528
+08. EfficientNet_Feature_699 > 0.06 : +0.00283842
+09. EfficientNet_Feature_762 > -0.11 : +0.00265049
+10. EfficientNet_Feature_906 > 0.15 : +0.00240885
