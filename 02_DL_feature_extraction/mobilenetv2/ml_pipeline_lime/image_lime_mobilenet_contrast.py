@@ -1843,9 +1843,19 @@ for error_number, sample_index in enumerate(
                 )
 
 
+            patch_label = (
+                f"{patch_number:02d}"
+                if isinstance(
+                    patch_number,
+                    (int, np.integer)
+                )
+                else str(patch_number)
+            )
+
+
             f.write(
                 f"{rank:02d}. "
-                f"Patch {patch_number:02d} | "
+                f"Patch {patch_label} | "
                 f"Contrastive score: "
                 f"{weight:+.8f} | "
                 f"{interpretation}\n"
