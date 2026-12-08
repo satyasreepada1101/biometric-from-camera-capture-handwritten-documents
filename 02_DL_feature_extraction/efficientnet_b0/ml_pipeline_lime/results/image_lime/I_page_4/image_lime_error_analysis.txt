@@ -1,0 +1,52 @@
+EFFICIENTNET-B0 IMAGE LIME ERROR ANALYSIS
+============================================================
+
+Page: I/page_4.jpg
+Actual writer: 22
+Predicted writer: 31
+Classifier: LogisticRegression
+Image size: (1191, 1328)
+Geometric patches: 16
+Retained patches: 16
+Retained patch numbers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+
+POSITIVE PATCHES (support predicted writer)
+------------------------------------------------------------
+Patch 16: +0.077101
+Patch 04: +0.067403
+Patch 10: +0.064965
+Patch 15: +0.061946
+Patch 09: +0.055281
+Patch 08: +0.047999
+Patch 11: +0.039015
+Patch 06: +0.034179
+Patch 14: +0.024162
+Patch 05: +0.022425
+Patch 13: +0.005957
+Patch 07: +0.004266
+
+NEGATIVE PATCHES (oppose predicted writer)
+------------------------------------------------------------
+Patch 12: -0.051288
+Patch 01: -0.022963
+Patch 02: -0.015726
+Patch 03: -0.000659
+
+ALL LIME WEIGHTS
+------------------------------------------------------------
+Patch 16: +0.077101
+Patch 04: +0.067403
+Patch 10: +0.064965
+Patch 15: +0.061946
+Patch 09: +0.055281
+Patch 12: -0.051288
+Patch 08: +0.047999
+Patch 11: +0.039015
+Patch 06: +0.034179
+Patch 14: +0.024162
+Patch 01: -0.022963
+Patch 05: +0.022425
+Patch 02: -0.015726
+Patch 13: +0.005957
+Patch 07: +0.004266
+Patch 03: -0.000659

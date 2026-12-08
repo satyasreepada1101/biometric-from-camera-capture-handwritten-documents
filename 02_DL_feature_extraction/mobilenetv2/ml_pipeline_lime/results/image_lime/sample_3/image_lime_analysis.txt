@@ -1,0 +1,29 @@
+MOBILENETV2 IMAGE LIME ANALYSIS
+======================================================================
+
+Test sample index: 3
+Original page: C:\Users\gvnsa\Desktop\biometric-from-camera-capture-handwritten-documents\ML_dataset\AC\page_1.jpg
+Actual writer ID: 3
+Predicted writer ID: 34
+Predicted probability: 0.115000
+Classifier: RandomForest
+Number of retained patches: 12
+Retained patch numbers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+
+LIME REGION CONTRIBUTIONS
+----------------------------------------------------------------------
+Positive weight = favors predicted class
+Negative weight = opposes predicted class
+
+01. Segment 11: +0.01500203
+02. Segment 4: +0.01489509
+03. Segment 5: +0.01390621
+04. Segment 6: +0.01213013
+05. Segment 9: +0.01172142
+06. Segment 1: +0.01034571
+07. Segment 2: +0.00950551
+08. Segment 3: +0.00805987
+09. Segment 10: +0.00761819
+10. Segment 8: +0.00632238
+11. Segment 7: +0.00509535
+12. Segment 0: +0.00207011

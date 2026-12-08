@@ -1,0 +1,38 @@
+MOBILENETV2 CONTRASTIVE IMAGE LIME ERROR ANALYSIS
+======================================================================
+
+Error number: 16
+Test sample index: 36
+Original page: C:\Users\gvnsa\Desktop\biometric-from-camera-capture-handwritten-documents\ML_dataset\W\page_3.jpg
+Actual writer ID: 36
+Predicted writer ID: 37
+Actual probability: 0.065000
+Predicted probability: 0.130000
+Classifier: RandomForest
+Number of LIME regions: 16
+Used patch numbers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+
+CONTRASTIVE EXPLANATION
+----------------------------------------------------------------------
+GREEN = favors actual writer
+RED = favors predicted writer
+Contrastive score = actual LIME weight - predicted LIME weight
+
+CONTRASTIVE REGION CONTRIBUTIONS
+----------------------------------------------------------------------
+01. Patch 07 | Contrastive score: -0.01637782 | favors predicted writer
+02. Patch 04 | Contrastive score: -0.01188169 | favors predicted writer
+03. Patch 08 | Contrastive score: -0.01066824 | favors predicted writer
+04. Patch 09 | Contrastive score: -0.00817606 | favors predicted writer
+05. Patch 11 | Contrastive score: -0.00703936 | favors predicted writer
+06. Patch 05 | Contrastive score: -0.00687827 | favors predicted writer
+07. Patch 10 | Contrastive score: -0.00557719 | favors predicted writer
+08. Patch 06 | Contrastive score: -0.00547816 | favors predicted writer
+09. Patch 13 | Contrastive score: -0.00468103 | favors predicted writer
+10. Patch 02 | Contrastive score: -0.00390695 | favors predicted writer
+11. Patch unknown | Contrastive score: -0.00225579 | favors predicted writer
+12. Patch 15 | Contrastive score: -0.00190130 | favors predicted writer
+13. Patch 12 | Contrastive score: +0.00182152 | favors actual writer
+14. Patch 03 | Contrastive score: -0.00142109 | favors predicted writer
+15. Patch 01 | Contrastive score: -0.00133866 | favors predicted writer
+16. Patch 14 | Contrastive score: -0.00095814 | favors predicted writer
