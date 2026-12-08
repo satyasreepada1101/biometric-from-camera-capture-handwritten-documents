@@ -38,7 +38,14 @@ def classify(rel: Path) -> tuple[str, str, str] | None:
         approach, variant = APPROACH_DIRS[top]
     elif top == "augmentation models":
         approach = "augmentation"
-        variant = "combined" if parts[1] == "combined_augmentation" else parts[1]
+        if "combined_augmentation" in parts:
+            variant = "combined"
+        else:
+            arch_idx = next((i for i, p in enumerate(parts) if p in ARCH_ORDER), None)
+            if arch_idx is None or arch_idx + 2 >= len(parts):
+                print(f"[skip] cannot detect augmentation folder: {rel}", file=sys.stderr)
+                return None
+            variant = parts[arch_idx + 1]
     else:
         return None
 
@@ -98,6 +105,11 @@ def main() -> int:
             e["variant"],
         )
     )
+
+    expected = {e["file"] for e in entries}
+    for old in DEST.glob("*.pth"):
+        if old.name not in expected:
+            old.unlink()
 
     (DEST / "registry.json").write_text(json.dumps(entries, indent=2), encoding="utf-8")
 
