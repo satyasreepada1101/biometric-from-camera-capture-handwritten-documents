@@ -54,7 +54,7 @@ visitors simply upload their own page.
 
 ## Requirements
 
-- Python 3.10+
+- Python 3.10+ (tested on 3.11, 3.13 and 3.14)
 - `torch`, `torchvision` (CPU builds are fine), `streamlit`, `Pillow`,
   `pandas`, `numpy`
 

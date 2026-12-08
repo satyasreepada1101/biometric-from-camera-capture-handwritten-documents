@@ -1,5 +1,7 @@
 --extra-index-url https://download.pytorch.org/whl/cpu
 
+# No hard version pins: pip resolves the matching torch/torchvision wheels
+# for the running interpreter (tested on Python 3.10-3.14).
 torch>=2.2
 torchvision>=0.17
 streamlit>=1.50,<2
