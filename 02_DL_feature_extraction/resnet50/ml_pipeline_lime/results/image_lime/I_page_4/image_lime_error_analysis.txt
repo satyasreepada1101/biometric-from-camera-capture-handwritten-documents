@@ -1,0 +1,30 @@
+RESNET50 IMAGE LIME ERROR ANALYSIS
+======================================================================
+
+Page: I/page_4.jpg
+Actual writer: 22
+Predicted writer: 19
+Classifier: RANDOM_FOREST
+Image size: (1191, 1328)
+Geometric patches: 16
+Retained patches: 16
+Retained patch numbers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+
+REGION CONTRIBUTIONS
+----------------------------------------------------------------------
+Patch 04: +0.014994 | Supports predicted writer
+Patch 16: +0.009246 | Supports predicted writer
+Patch 12: +0.009009 | Supports predicted writer
+Patch 08: +0.008376 | Supports predicted writer
+Patch 02: +0.006169 | Supports predicted writer
+Patch 06: +0.005685 | Supports predicted writer
+Patch 07: +0.004189 | Supports predicted writer
+Patch 14: +0.003065 | Supports predicted writer
+Patch 03: +0.003014 | Supports predicted writer
+Patch 10: +0.002196 | Supports predicted writer
+Patch 15: +0.001369 | Supports predicted writer
+Patch 01: +0.000866 | Supports predicted writer
+Patch 09: +0.000710 | Supports predicted writer
+Patch 13: +0.000691 | Supports predicted writer
+Patch 05: +0.000663 | Supports predicted writer
+Patch 11: +0.000649 | Supports predicted writer

@@ -1,0 +1,34 @@
+RESNET50 IMAGE LIME ERROR ANALYSIS
+======================================================================
+
+Best classifier: RANDOM_FOREST
+Test accuracy: 50.00%
+Correct pages: 20 / 40
+Incorrect pages: 20 / 40
+
+SUCCESSFULLY PROCESSED PAGES
+----------------------------------------------------------------------
+AA/page_2.jpg | Actual=1 | Predicted=32 | Retained=16
+AB/page_5.jpg | Actual=2 | Predicted=8 | Retained=12
+AC/page_1.jpg | Actual=3 | Predicted=9 | Retained=12
+AE/page_5.jpg | Actual=5 | Predicted=22 | Retained=16
+AF/page_5.jpg | Actual=6 | Predicted=33 | Retained=12
+AG/page_4.jpg | Actual=7 | Predicted=39 | Retained=12
+AI/page_4.jpg | Actual=9 | Predicted=21 | Retained=16
+D/page_3.jpg | Actual=17 | Predicted=5 | Retained=12
+E/page_1.jpg | Actual=18 | Predicted=23 | Retained=16
+G/page_5.jpg | Actual=20 | Predicted=4 | Retained=16
+H/page_1.jpg | Actual=21 | Predicted=9 | Retained=12
+I/page_4.jpg | Actual=22 | Predicted=19 | Retained=16
+L/page_2.jpg | Actual=25 | Predicted=8 | Retained=16
+P/page_2.jpg | Actual=29 | Predicted=26 | Retained=12
+R/page_5.jpg | Actual=31 | Predicted=5 | Retained=12
+T/page_1.jpg | Actual=33 | Predicted=28 | Retained=16
+V/page_5.jpg | Actual=35 | Predicted=25 | Retained=16
+W/page_3.jpg | Actual=36 | Predicted=1 | Retained=16
+Y/page_4.jpg | Actual=38 | Predicted=39 | Retained=16
+Z/page_3.jpg | Actual=39 | Predicted=33 | Retained=16
+
+PROCESSING ERRORS
+----------------------------------------------------------------------
+None
