@@ -1,0 +1,51 @@
+IMAGE LIME ERROR ANALYSIS
+============================================================
+
+Page: T/page_1.jpg
+Actual writer: 33
+Predicted writer: 23
+Image size: (1190, 1490)
+Geometric patches: 16
+Retained patches: 16
+Retained patch numbers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+
+POSITIVE PATCHES (support predicted writer)
+------------------------------------------------------------
+Patch 08: +0.016813
+Patch 12: +0.013957
+Patch 02: +0.012503
+Patch 11: +0.011139
+Patch 04: +0.009098
+Patch 14: +0.007143
+Patch 16: +0.006071
+Patch 01: +0.005362
+Patch 09: +0.003811
+Patch 10: +0.003573
+Patch 03: +0.003131
+Patch 05: +0.002588
+Patch 13: +0.002254
+Patch 15: +0.000480
+
+NEGATIVE PATCHES (oppose predicted writer)
+------------------------------------------------------------
+Patch 06: -0.002520
+Patch 07: -0.000071
+
+ALL LIME WEIGHTS
+------------------------------------------------------------
+Patch 08: +0.016813
+Patch 12: +0.013957
+Patch 02: +0.012503
+Patch 11: +0.011139
+Patch 04: +0.009098
+Patch 14: +0.007143
+Patch 16: +0.006071
+Patch 01: +0.005362
+Patch 09: +0.003811
+Patch 10: +0.003573
+Patch 03: +0.003131
+Patch 05: +0.002588
+Patch 06: -0.002520
+Patch 13: +0.002254
+Patch 15: +0.000480
+Patch 07: -0.000071

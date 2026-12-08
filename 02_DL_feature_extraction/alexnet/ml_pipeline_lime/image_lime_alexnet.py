@@ -1,36 +1,36 @@
 # ============================================================
-# image_lime_alexnet.py
+# IMAGE LIME ERROR ANALYSIS FOR ALEXNET + RANDOM FOREST
+# ============================================================
 #
 # Purpose:
-#   Image-level LIME explanation for the AlexNet + ML pipeline.
+#   1. Load finalized AlexNet page-level features
+#   2. Train the same Random Forest classifier
+#   3. Verify the expected 70% test accuracy
+#   4. Identify the 12 misclassified test pages
+#   5. Recreate patches using the EXACT geometry from
+#      01_create_patches.py
+#   6. Use only patches retained in test_patch_metadata.csv
+#   7. Run Image LIME on each misclassified page
+#   8. Generate:
+#        - original_page.png
+#        - lime_positive_green.png
+#        - lime_negative_red.png
+#        - lime_red_green_explanation.png
+#        - image_lime_error_analysis.txt
 #
-# Pipeline:
-#
-#   Original page
-#        ↓
-#   LIME perturbation
-#        ↓
-#   Exact 4 x 4 page regions used by patch creation
-#        ↓
-#   AlexNet feature extraction
-#        ↓
-#   4096-D feature per patch
-#        ↓
-#   Mean pooling
-#        ↓
-#   Random Forest
-#        ↓
-#   Writer prediction
-#        ↓
-#   LIME explanation
-#        ↓
-#   Green = supports prediction
-#   Red   = opposes prediction
-#
+# IMPORTANT:
+#   The number of patches is NOT assumed to be 16.
+#   Different pages can have different numbers of geometric
+#   patches and different numbers of retained patches.
 # ============================================================
 
+
+# ============================================================
+# IMPORTS
+# ============================================================
+
+import os
 from pathlib import Path
-import re
 
 import numpy as np
 import pandas as pd
@@ -38,35 +38,48 @@ import pandas as pd
 from PIL import Image
 
 import torch
-from torchvision import models, transforms
+import torch.nn as nn
+from torchvision.models import alexnet, AlexNet_Weights
 
 from sklearn.ensemble import RandomForestClassifier
+from sklearn.metrics import accuracy_score
 
-from lime.lime_image import LimeImageExplainer
+from lime import lime_image
+
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 
 # ============================================================
-# PATHS
+# CONFIGURATION
 # ============================================================
 
-SCRIPT_DIR = Path(__file__).resolve().parent
+RANDOM_STATE = 42
 
-ALEXNET_DIR = SCRIPT_DIR.parent
+LIME_NUM_SAMPLES = 1000
 
-PROJECT_ROOT = ALEXNET_DIR.parents[1]
+MIN_INK_RATIO = 0.015
 
-FEATURE_DIR = ALEXNET_DIR / "features"
+EXPECTED_TEST_ACCURACY = 0.70
+EXPECTED_INCORRECT = 12
+
+
+# ------------------------------------------------------------
+# Project paths
+# ------------------------------------------------------------
+
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+
+ALEXNET_ROOT = PROJECT_ROOT / "02_DL_feature_extraction" / "alexnet"
+
+FEATURES_DIR = ALEXNET_ROOT / "features"
+CLASSIFIER_RESULTS_DIR = ALEXNET_ROOT / "classifier_results"
 
 ML_DATASET_DIR = PROJECT_ROOT / "ML_dataset"
 
-RESULTS_DIR = (
-    SCRIPT_DIR /
-    "results" /
-    "image_lime"
-)
+ML_PIPELINE_DIR = ALEXNET_ROOT / "ml_pipeline_lime"
+RESULTS_DIR = ML_PIPELINE_DIR / "results" / "image_lime"
 
 RESULTS_DIR.mkdir(
     parents=True,
@@ -75,466 +88,476 @@ RESULTS_DIR.mkdir(
 
 
 # ============================================================
-# CONFIGURATION
-# ============================================================
-
-IMAGE_SIZE = 224
-
-BATCH_SIZE = 32
-
-RANDOM_STATE = 42
-
-# Start with 100 for a faster first run.
-# If the explanation is stable, this can later be increased
-# to 200 or 500.
-LIME_NUM_SAMPLES = 100
-
-
-# ============================================================
 # DEVICE
 # ============================================================
 
 DEVICE = torch.device(
-    "cuda"
-    if torch.cuda.is_available()
-    else "cpu"
+    "cuda" if torch.cuda.is_available() else "cpu"
 )
+
+print("=" * 70)
+print("IMAGE LIME ERROR ANALYSIS")
+print("=" * 70)
+
+print(f"Device: {DEVICE}")
+print(f"Project root: {PROJECT_ROOT}")
+print(f"Results directory: {RESULTS_DIR}")
 
 
 # ============================================================
-# PRINT HEADER
+# RANDOM SEEDS
 # ============================================================
 
-print("=" * 60)
-print("ALEXNET IMAGE LIME")
-print("=" * 60)
+np.random.seed(RANDOM_STATE)
+torch.manual_seed(RANDOM_STATE)
 
-print(
-    f"\nUsing device: {DEVICE}"
-)
+if torch.cuda.is_available():
+    torch.cuda.manual_seed_all(RANDOM_STATE)
 
 
 # ============================================================
 # LOAD PAGE-LEVEL FEATURES
 # ============================================================
 
-print("\nLoading page-level AlexNet features...")
+print("\n" + "=" * 70)
+print("LOADING PAGE-LEVEL FEATURES")
+print("=" * 70)
 
 
-X_train = np.load(
-    FEATURE_DIR /
-    "X_train_page.npy"
+X_train_pages = np.load(
+    CLASSIFIER_RESULTS_DIR / "X_train_pages.npy"
 )
 
-y_train = np.load(
-    FEATURE_DIR /
-    "y_train_page.npy"
+y_train_pages = np.load(
+    CLASSIFIER_RESULTS_DIR / "y_train_pages.npy"
 )
 
-X_test = np.load(
-    FEATURE_DIR /
-    "X_test_page.npy"
+X_test_pages = np.load(
+    CLASSIFIER_RESULTS_DIR / "X_test_pages.npy"
 )
 
-y_test = np.load(
-    FEATURE_DIR /
-    "y_test_page.npy"
+y_test_pages = np.load(
+    CLASSIFIER_RESULTS_DIR / "y_test_pages.npy"
 )
 
 
-print(
-    "\nTraining feature shape:",
-    X_train.shape
-)
-
-print(
-    "Training label shape:",
-    y_train.shape
-)
-
-print(
-    "Testing feature shape:",
-    X_test.shape
-)
-
-print(
-    "Testing label shape:",
-    y_test.shape
-)
+print(f"X_train_pages shape: {X_train_pages.shape}")
+print(f"y_train_pages shape: {y_train_pages.shape}")
+print(f"X_test_pages shape: {X_test_pages.shape}")
+print(f"y_test_pages shape: {y_test_pages.shape}")
 
 
 # ============================================================
-# LOAD TEST METADATA
+# LOAD PATCH METADATA
 # ============================================================
 
-test_metadata = pd.read_csv(
-    FEATURE_DIR /
-    "test_patch_metadata.csv"
+print("\n" + "=" * 70)
+print("LOADING PATCH METADATA")
+print("=" * 70)
+
+
+train_metadata_path = (
+    FEATURES_DIR / "train_patch_metadata.csv"
 )
+
+test_metadata_path = (
+    FEATURES_DIR / "test_patch_metadata.csv"
+)
+
+
+if not train_metadata_path.exists():
+    raise FileNotFoundError(
+        f"Training metadata not found:\n{train_metadata_path}"
+    )
+
+if not test_metadata_path.exists():
+    raise FileNotFoundError(
+        f"Testing metadata not found:\n{test_metadata_path}"
+    )
+
 
 train_metadata = pd.read_csv(
-    FEATURE_DIR /
-    "train_patch_metadata.csv"
+    train_metadata_path
+)
+
+test_metadata = pd.read_csv(
+    test_metadata_path
 )
 
 
+print(
+    f"Training metadata shape: "
+    f"{train_metadata.shape}"
+)
+
+print(
+    f"Testing metadata shape: "
+    f"{test_metadata.shape}"
+)
+print("\nTraining metadata columns:")
+print(train_metadata.columns.tolist())
+
+print("\nTesting metadata columns:")
+print(test_metadata.columns.tolist())
+
+
 # ============================================================
-# PREPARE METADATA
+# NORMALIZE METADATA
 # ============================================================
 
-def prepare_metadata(metadata):
+def normalize_metadata(df):
+    """
+    Normalize the finalized 5-column feature-extraction metadata.
 
-    metadata = metadata.copy()
+    Expected columns:
+        writer_id
+        writer
+        page
+        split
+        patch_path
 
-    # --------------------------------------------------------
-    # Extract patch number
-    #
-    # Example:
-    #
-    # page_1_patch_01.jpg
-    #
-    # -> 1
-    # --------------------------------------------------------
+    The patch number is extracted from patch_path.
+    """
 
-    metadata["patch_number"] = (
-        metadata["patch_path"]
-        .apply(
-            lambda x:
-            int(
-                re.search(
-                    r"_patch_(\d+)",
-                    Path(x).name
-                ).group(1)
+    df = df.copy()
+
+    required_columns = [
+        "writer_id",
+        "writer",
+        "page",
+        "split",
+        "patch_path"
+    ]
+
+    for column in required_columns:
+
+        if column not in df.columns:
+
+            raise ValueError(
+                f"Metadata does not contain "
+                f"'{column}' column."
             )
+
+    df["writer"] = (
+        df["writer"]
+        .astype(str)
+    )
+
+    df["page"] = (
+        df["page"]
+        .astype(str)
+        .apply(
+            lambda x: Path(x).name
         )
     )
 
+    df["patch_path"] = (
+        df["patch_path"]
+        .astype(str)
+    )
+
     # --------------------------------------------------------
-    # Extract original page name
+    # Extract patch number from patch filename.
     #
     # Example:
+    #   page_5_patch_01.jpg
     #
-    # page_1_patch_01.jpg
-    #
-    # -> page_1
+    # becomes:
+    #   1
     # --------------------------------------------------------
 
-    metadata["page_key"] = (
-        metadata["patch_path"]
-        .apply(
-            lambda x:
-            Path(x).name.rsplit(
-                "_patch_",
-                1
-            )[0]
+    df["patch"] = (
+        df["patch_path"]
+        .str.extract(
+            r"_patch_(\d+)\.",
+            expand=False
         )
     )
 
-    return metadata
+    if df["patch"].isna().any():
+
+        bad_rows = df[
+            df["patch"].isna()
+        ]["patch_path"].head(10).tolist()
+
+        raise ValueError(
+            "\nCould not extract patch numbers "
+            "from patch_path.\n"
+            f"Example problematic paths: {bad_rows}"
+        )
+
+    df["patch"] = (
+        df["patch"]
+        .astype(int)
+    )
+
+    return df
 
 
-test_metadata = prepare_metadata(
-    test_metadata
-)
-
-train_metadata = prepare_metadata(
+train_metadata = normalize_metadata(
     train_metadata
 )
 
-
-# ============================================================
-# CREATE PAGE INFORMATION
-# ============================================================
-
-grouped_test = test_metadata.groupby(
-    [
-        "writer_id",
-        "writer",
-        "page_key"
-    ],
-    sort=False
+test_metadata = normalize_metadata(
+    test_metadata
 )
 
 
-test_page_information = []
+# ============================================================
+# KEEP ONLY RETAINED PATCHES
+# ============================================================
 
-for (
-    writer_id,
-    writer,
-    page_key
-), group in grouped_test:
+if "kept" in test_metadata.columns:
 
-    test_page_information.append(
-        {
-            "writer_id": writer_id,
-            "writer": writer,
-            "page_key": page_key,
-            "patch_numbers": sorted(
-                group[
-                    "patch_number"
-                ].tolist()
-            )
-        }
+    test_retained_metadata = test_metadata[
+        test_metadata["kept"].astype(int) == 1
+    ].copy()
+
+else:
+
+    # The feature-extraction metadata normally contains only
+    # retained patches. Therefore, if "kept" is absent,
+    # treat all rows as retained.
+    test_retained_metadata = test_metadata.copy()
+
+
+print(
+    f"Retained test-patch metadata rows: "
+    f"{len(test_retained_metadata)}"
+)
+
+
+# ============================================================
+# BUILD PAGE GROUPS
+# ============================================================
+
+print("\n" + "=" * 70)
+print("RECONSTRUCTING TEST PAGES")
+print("=" * 70)
+
+
+def page_key(writer, page):
+    """
+    Unique page identifier.
+
+    Page names repeat across writers, so both writer and
+    page filename are required.
+    """
+
+    return (
+        str(writer),
+        Path(str(page)).name
+    )
+
+
+test_page_groups = {}
+
+for _, row in test_retained_metadata.iterrows():
+
+    key = page_key(
+        row["writer"],
+        row["page"]
+    )
+
+    if key not in test_page_groups:
+        test_page_groups[key] = []
+
+    test_page_groups[key].append(
+        int(row["patch"])
+    )
+
+
+# Remove duplicate patch numbers and sort them
+
+for key in test_page_groups:
+
+    test_page_groups[key] = sorted(
+        set(test_page_groups[key])
+    )
+
+
+print(
+    f"Number of reconstructed test pages: "
+    f"{len(test_page_groups)}"
+)
+
+
+if len(test_page_groups) != len(y_test_pages):
+
+    raise ValueError(
+        "\nMismatch between reconstructed test pages "
+        "and y_test_pages.\n"
+        f"Reconstructed pages: {len(test_page_groups)}\n"
+        f"y_test_pages: {len(y_test_pages)}"
     )
 
 
 # ============================================================
-# LOAD PRETRAINED ALEXNET
+# CHECK PAGE ORDER
 # ============================================================
 
-print(
-    "\nLoading pretrained AlexNet..."
-)
+# Build the page order from metadata.
+#
+# Each page is identified by writer + page filename.
+#
+# The metadata ordering should correspond to the page-level
+# feature arrays generated previously.
 
-weights = models.AlexNet_Weights.DEFAULT
+ordered_page_keys = []
 
-alexnet = models.alexnet(
+for (writer, page), group in (
+    test_retained_metadata.groupby(
+        ["writer", "page"],
+        sort=False
+    )
+):
+
+    key = page_key(
+        writer,
+        page
+    )
+
+    if key not in ordered_page_keys:
+        ordered_page_keys.append(key)
+
+
+# In case groupby/order behavior differs, use the unique
+# first-occurrence order directly.
+
+ordered_page_keys = []
+
+for _, row in test_retained_metadata.iterrows():
+
+    key = page_key(
+        row["writer"],
+        row["page"]
+    )
+
+    if key not in ordered_page_keys:
+        ordered_page_keys.append(key)
+
+
+if len(ordered_page_keys) != len(y_test_pages):
+
+    raise ValueError(
+        "Could not reconstruct the same number of "
+        "test pages as y_test_pages."
+    )
+
+
+print("Page metadata order reconstructed successfully.")
+
+
+# ============================================================
+# ALEXNET MODEL
+# ============================================================
+
+print("\n" + "=" * 70)
+print("LOADING ALEXNET")
+print("=" * 70)
+
+
+weights = AlexNet_Weights.DEFAULT
+
+alexnet_model = alexnet(
     weights=weights
 )
 
-alexnet = alexnet.to(
+alexnet_model = alexnet_model.to(
     DEVICE
 )
 
-alexnet.eval()
+alexnet_model.eval()
 
 
-# ============================================================
-# ALEXNET PREPROCESSING
-# ============================================================
+# Exact preprocessing associated with the pretrained
+# AlexNet weights.
 
-transform = transforms.Compose([
+transform = weights.transforms()
 
-    transforms.Resize(
-        (
-            IMAGE_SIZE,
-            IMAGE_SIZE
+
+# ------------------------------------------------------------
+# Build the same 4096-dimensional feature extractor
+# used during feature extraction.
+# ------------------------------------------------------------
+
+class AlexNetFeatureExtractor(nn.Module):
+
+    def __init__(self, model):
+
+        super().__init__()
+
+        self.features = model.features
+
+        self.avgpool = model.avgpool
+
+        self.classifier = nn.Sequential(
+            *list(model.classifier)[:-1]
         )
-    ),
 
-    transforms.ToTensor(),
+    def forward(self, x):
 
-    transforms.Normalize(
-        mean=[
-            0.485,
-            0.456,
-            0.406
-        ],
-        std=[
-            0.229,
-            0.224,
-            0.225
-        ]
-    )
-])
+        x = self.features(x)
+
+        x = self.avgpool(x)
+
+        x = torch.flatten(
+            x,
+            1
+        )
+
+        x = self.classifier(x)
+
+        return x
+
+
+feature_extractor = AlexNetFeatureExtractor(
+    alexnet_model
+)
+
+feature_extractor = feature_extractor.to(
+    DEVICE
+)
+
+feature_extractor.eval()
+
+
+print("AlexNet loaded successfully.")
+print("Feature dimension: 4096")
 
 
 # ============================================================
-# EXTRACT ALEXNET FEATURES
+# EXACT PATCH LOGIC FROM 01_create_patches.py
 # ============================================================
 
-def extract_alexnet_features(
-    images
-):
-
+def calculate_ink_ratio(image):
     """
-    images:
-        list of PIL images
-
-    Returns:
-        numpy array of shape
-        [number_of_images, 4096]
-    """
-
-    tensors = []
-
-    for image in images:
-
-        image = image.convert(
-            "RGB"
-        )
-
-        image = transform(
-            image
-        )
-
-        tensors.append(
-            image
-        )
-
-    if len(tensors) == 0:
-
-        return np.empty(
-            (0, 4096),
-            dtype=np.float32
-        )
-
-    all_features = []
-
-    for start in range(
-        0,
-        len(tensors),
-        BATCH_SIZE
-    ):
-
-        batch = torch.stack(
-            tensors[
-                start:
-                start + BATCH_SIZE
-            ]
-        )
-
-        batch = batch.to(
-            DEVICE
-        )
-
-        with torch.no_grad():
-
-            x = alexnet.features(
-                batch
-            )
-
-            x = alexnet.avgpool(
-                x
-            )
-
-            x = torch.flatten(
-                x,
-                start_dim=1
-            )
-
-            x = alexnet.classifier[
-                :-1
-            ](
-                x
-            )
-
-        all_features.append(
-            x.cpu().numpy()
-        )
-
-    return np.concatenate(
-        all_features,
-        axis=0
-    )
-
-
-# ============================================================
-# EXACT PATCH SEGMENTATION
-# ============================================================
-
-def create_patch_segments(
-    image
-):
-
-    """
-    Create the exact 4 x 4 segmentation used by
+    EXACTLY matches calculate_ink_ratio() from
     01_create_patches.py.
 
-    This is NOT an arbitrary superpixel segmentation.
-
-    The regions correspond directly to the original
-    project patch-generation process.
+    Pixels below 180 are considered dark.
     """
 
-    height, width = image.shape[:2]
+    gray = image.convert("L")
 
-    row_height = (
-        height // 4
-    )
+    array = np.asarray(gray)
 
-    standard_patch_width = (
-        row_height
-    )
+    dark_pixels = array < 180
 
-    segments = np.zeros(
-        (
-            height,
-            width
-        ),
-        dtype=np.int32
-    )
+    ratio = dark_pixels.mean()
 
-    segment_number = 0
-
-    for row in range(4):
-
-        top = (
-            row *
-            row_height
-        )
-
-        if row < 3:
-
-            bottom = (
-                (row + 1) *
-                row_height
-            )
-
-        else:
-
-            bottom = height
-
-        for col in range(4):
-
-            left = (
-                col *
-                standard_patch_width
-            )
-
-            if col < 3:
-
-                right = (
-                    (col + 1) *
-                    standard_patch_width
-                )
-
-            else:
-
-                right = width
-
-            if left >= width:
-                continue
-
-            if right > width:
-                right = width
-
-            if top >= height:
-                continue
-
-            if bottom > height:
-                bottom = height
-
-            segments[
-                top:bottom,
-                left:right
-            ] = segment_number
-
-            segment_number += 1
-
-    return segments
+    return float(ratio)
 
 
-# ============================================================
-# CROP THE EXACT 16 PATCHES
-# ============================================================
-
-def crop_page_into_patches(
-    image
-):
+def create_source_patches(image):
     """
-    Reproduce the exact patches created by
-    01_create_patches.py.
+    EXACT patch geometry from 01_create_patches.py.
 
     IMPORTANT:
-    The original pipeline:
-        original page
-            -> crop patch
-            -> save as JPEG quality=95
-            -> reload JPEG
-            -> AlexNet
+        Do NOT assume 16 patches.
 
-    Therefore we reproduce the JPEG save/reload step here.
+    Patch numbering is assigned only when a geometrically
+    valid patch is created.
     """
 
     width, height = image.size
@@ -552,18 +575,33 @@ def crop_page_into_patches(
         top = row * row_height
 
         if row < 3:
-            bottom = (row + 1) * row_height
+
+            bottom = (
+                (row + 1) * row_height
+            )
+
         else:
+
             bottom = height
 
         for col in range(4):
 
-            left = col * standard_patch_width
+            left = (
+                col * standard_patch_width
+            )
 
             if col < 3:
-                right = (col + 1) * standard_patch_width
+
+                right = (
+                    (col + 1)
+                    * standard_patch_width
+                )
+
             else:
+
                 right = width
+
+            # Exact safety check from source code.
 
             if left >= width:
                 continue
@@ -577,1120 +615,1498 @@ def crop_page_into_patches(
             if bottom > height:
                 bottom = height
 
-            # Exact crop used by 01_create_patches.py
             patch = image.crop(
-                (left, top, right, bottom)
+                (
+                    left,
+                    top,
+                    right,
+                    bottom
+                )
+            )
+
+            ink_ratio = calculate_ink_ratio(
+                patch
             )
 
             patches.append(
-                (
-                    patch_number,
-                    patch
-                )
+                {
+                    "patch_number": patch_number,
+                    "patch": patch,
+                    "ink_ratio": ink_ratio,
+                    "box": (
+                        left,
+                        top,
+                        right,
+                        bottom
+                    )
+                }
             )
 
             patch_number += 1
 
     return patches
-def reproduce_saved_patch(
-    patch
-):
-    """
-    Reproduce the exact image that AlexNet originally saw.
 
-    Original pipeline:
-        patch
-        -> JPEG quality=95
-        -> saved to disk
-        -> Image.open()
-        -> RGB
 
-    We reproduce that in memory.
-    """
+# ============================================================
+# VALIDATE PAGE PATCHES
+# ============================================================
 
-    import io
+print("\n" + "=" * 70)
+print("VALIDATING PATCH STRUCTURE")
+print("=" * 70)
 
-    buffer = io.BytesIO()
 
-    patch.save(
-        buffer,
-        format="JPEG",
-        quality=95
+validation_errors = []
+
+
+for key, retained_patch_numbers in test_page_groups.items():
+
+    writer, page_name = key
+
+    page_path = (
+        ML_DATASET_DIR
+        / writer
+        / page_name
     )
 
-    buffer.seek(0)
+    if not page_path.exists():
 
-    reproduced_patch = Image.open(
-        buffer
-    ).convert(
-        "RGB"
+        validation_errors.append(
+            f"Missing page: {page_path}"
+        )
+
+        continue
+
+    image = Image.open(
+        page_path
+    ).convert("RGB")
+
+    geometric_patches = create_source_patches(
+        image
     )
 
-    return reproduced_patch
+    geometric_patch_numbers = [
+        p["patch_number"]
+        for p in geometric_patches
+    ]
 
-# ============================================================
-# PAGE PREDICTION FUNCTION FOR LIME
-# ============================================================
+    # Check that all metadata retained patches actually
+    # exist in the geometrically generated patch set.
 
-def make_prediction_function(
-    classifier,
-    kept_patch_numbers
-):
+    for patch_number in retained_patch_numbers:
 
-    """
-    Prediction function used by Image LIME.
+        if patch_number not in geometric_patch_numbers:
 
-    Exact original project pipeline:
-
-        LIME page
-            ↓
-        exact 4x4 patches
-            ↓
-        keep original retained patch numbers
-            ↓
-        JPEG quality=95
-            ↓
-        AlexNet
-            ↓
-        4096-D patch features
-            ↓
-        mean pooling
-            ↓
-        Random Forest
-    """
-
-    def predict(images):
-
-        page_features = []
-
-        for image_array in images:
-
-            # ------------------------------------------------
-            # Convert LIME numpy image to PIL
-            # ------------------------------------------------
-
-            image = Image.fromarray(
-                image_array.astype(np.uint8)
-            ).convert("RGB")
-
-            # ------------------------------------------------
-            # Recreate exact patches
-            # ------------------------------------------------
-
-            patches = crop_page_into_patches(
-                image
+            validation_errors.append(
+                f"{writer}/{page_name}: "
+                f"metadata contains patch "
+                f"{patch_number}, but source geometry "
+                f"does not create it."
             )
 
-            selected_patches = []
+    # Check the source ink-ratio decision.
 
-            # ------------------------------------------------
-            # Select exactly the patches that were retained
-            # in the original dataset
-            # ------------------------------------------------
+    expected_retained = [
+        p["patch_number"]
+        for p in geometric_patches
+        if p["ink_ratio"] >= MIN_INK_RATIO
+    ]
 
-            for patch_number, patch in patches:
+    if set(expected_retained) != set(
+        retained_patch_numbers
+    ):
 
-                if patch_number in kept_patch_numbers:
-
-                    # Reproduce the original JPEG
-                    patch = reproduce_saved_patch(
-                        patch
-                    )
-
-                    selected_patches.append(
-                        patch
-                    )
-
-            # ------------------------------------------------
-            # Safety check
-            # ------------------------------------------------
-
-            if len(selected_patches) == 0:
-
-                raise RuntimeError(
-                    "No retained patches found "
-                    "for this page."
-                )
-
-            # ------------------------------------------------
-            # AlexNet features
-            # ------------------------------------------------
-
-            patch_features = (
-                extract_alexnet_features(
-                    selected_patches
-                )
-            )
-
-            # ------------------------------------------------
-            # EXACT SAME PAGE AGGREGATION
-            # used by 03_train_classifiers.py
-            # ------------------------------------------------
-
-            page_feature = (
-                patch_features.mean(
-                    axis=0
-                )
-            )
-
-            page_features.append(
-                page_feature
-            )
-
-        page_features = np.asarray(
-            page_features,
-            dtype=np.float32
+        validation_errors.append(
+            f"{writer}/{page_name}: "
+            f"retained patch mismatch.\n"
+            f"Metadata retained: "
+            f"{retained_patch_numbers}\n"
+            f"Source ink-ratio retained: "
+            f"{expected_retained}"
         )
 
-        # ----------------------------------------------------
-        # Random Forest
-        # ----------------------------------------------------
-
-        probabilities = (
-            classifier.predict_proba(
-                page_features
-            )
-        )
-
-        return probabilities
-
-    return predict
+    print(
+        f"{writer}/{page_name}: "
+        f"{len(geometric_patches)} geometric patches, "
+        f"{len(retained_patch_numbers)} retained"
+    )
 
 
-# ============================================================
-# TRAIN RANDOM FOREST
-# ============================================================
+if validation_errors:
+
+    print("\nPATCH VALIDATION FAILED\n")
+
+    for error in validation_errors:
+        print(error)
+
+    raise ValueError(
+        "\nPatch validation failed. "
+        "Fix the mismatch before running LIME."
+    )
+
 
 print(
-    "\nTraining Random Forest..."
+    "\nPatch validation PASSED for all test pages."
 )
 
-random_forest = RandomForestClassifier(
+
+# ============================================================
+# FEATURE EXTRACTION
+# ============================================================
+
+def extract_patch_features(patches):
+    """
+    Extract 4096-D AlexNet features from the supplied
+    retained PIL patches.
+
+    Returns:
+        numpy array of shape (number_of_patches, 4096)
+    """
+
+    if len(patches) == 0:
+
+        raise ValueError(
+            "No patches were supplied for feature extraction."
+        )
+
+    tensors = []
+
+    for patch in patches:
+
+        tensor = transform(
+            patch
+        )
+
+        tensors.append(
+            tensor
+        )
+
+    batch = torch.stack(
+        tensors
+    ).to(DEVICE)
+
+    with torch.no_grad():
+
+        features = feature_extractor(
+            batch
+        )
+
+    features = features.cpu().numpy()
+
+    return features
+
+
+def create_page_feature_from_image(
+    image,
+    retained_patch_numbers
+):
+    """
+    Recreate the page-level feature exactly as the
+    original feature-extraction pipeline:
+
+        page
+          ↓
+        patches
+          ↓
+        retained patches
+          ↓
+        AlexNet 4096-D features
+          ↓
+        mean pooling
+          ↓
+        page-level 4096-D feature
+    """
+
+    source_patches = create_source_patches(
+        image
+    )
+
+    patch_lookup = {
+        p["patch_number"]: p["patch"]
+        for p in source_patches
+    }
+
+    retained_patches = []
+
+    for patch_number in retained_patch_numbers:
+
+        if patch_number not in patch_lookup:
+
+            raise ValueError(
+                f"Patch {patch_number} not found "
+                f"in recreated page."
+            )
+
+        retained_patches.append(
+            patch_lookup[patch_number]
+        )
+
+    patch_features = extract_patch_features(
+        retained_patches
+    )
+
+    page_feature = patch_features.mean(
+        axis=0
+    )
+
+    return page_feature
+
+
+# ============================================================
+# RANDOM FOREST
+# ============================================================
+
+print("\n" + "=" * 70)
+print("TRAINING RANDOM FOREST")
+print("=" * 70)
+
+
+rf_classifier = RandomForestClassifier(
     n_estimators=200,
-    random_state=42,
+    random_state=RANDOM_STATE,
     n_jobs=-1
 )
 
-random_forest.fit(
-    X_train,
-    y_train
+rf_classifier.fit(
+    X_train_pages,
+    y_train_pages
 )
 
 
 # ============================================================
-# TEST PREDICTIONS
+# VERIFY RANDOM FOREST
 # ============================================================
 
-predictions = (
-    random_forest.predict(
-        X_test
-    )
+train_predictions = rf_classifier.predict(
+    X_train_pages
 )
 
-accuracy = (
-    np.mean(
-        predictions == y_test
-    )
-)
-
-print(
-    f"\nRandom Forest accuracy: "
-    f"{accuracy * 100:.2f}%"
+test_predictions = rf_classifier.predict(
+    X_test_pages
 )
 
 
-# ============================================================
-# FIND MISCLASSIFIED PAGE
-# ============================================================
+train_accuracy = accuracy_score(
+    y_train_pages,
+    train_predictions
+)
 
-error_indices = np.where(
-    predictions != y_test
+test_accuracy = accuracy_score(
+    y_test_pages,
+    test_predictions
+)
+
+
+correct_indices = np.where(
+    test_predictions == y_test_pages
+)[0]
+
+incorrect_indices = np.where(
+    test_predictions != y_test_pages
 )[0]
 
 
 print(
-    "\nNumber of misclassified "
-    f"pages: {len(error_indices)}"
+    f"\nRandom Forest Train Accuracy: "
+    f"{train_accuracy * 100:.2f}%"
+)
+
+print(
+    f"Random Forest Test Accuracy: "
+    f"{test_accuracy * 100:.2f}%"
+)
+
+print(
+    f"Correct predictions: "
+    f"{len(correct_indices)} / "
+    f"{len(y_test_pages)}"
+)
+
+print(
+    f"Incorrect predictions: "
+    f"{len(incorrect_indices)} / "
+    f"{len(y_test_pages)}"
 )
 
 
-if len(error_indices) == 0:
+# Strict verification
 
-    raise RuntimeError(
-        "No misclassified test pages found. "
-        "Image LIME error analysis cannot be performed."
+if abs(
+    test_accuracy - EXPECTED_TEST_ACCURACY
+) > 1e-9:
+
+    raise ValueError(
+        "\nRandom Forest verification FAILED.\n"
+        f"Expected test accuracy: "
+        f"{EXPECTED_TEST_ACCURACY * 100:.2f}%\n"
+        f"Actual test accuracy: "
+        f"{test_accuracy * 100:.2f}%"
     )
-# ============================================================
-# RUN IMAGE LIME FOR ALL MISCLASSIFIED PAGES
-# ============================================================
+
+
+if len(incorrect_indices) != EXPECTED_INCORRECT:
+
+    raise ValueError(
+        "\nIncorrect-page count verification FAILED.\n"
+        f"Expected: {EXPECTED_INCORRECT}\n"
+        f"Actual: {len(incorrect_indices)}"
+    )
+
 
 print(
-    "\n" +
-    "=" * 60
-)
-
-print(
-    "RUNNING IMAGE LIME FOR ALL MISCLASSIFIED PAGES"
-)
-
-print(
-    "=" * 60
-)
-
-print(
-    f"\nTotal misclassified pages: "
-    f"{len(error_indices)}"
-)
-
-print(
-    "\nEach error will be saved in its own folder."
-)
-
-print(
-    "\nPipeline:"
-)
-
-print(
-    "Page → patches → AlexNet → "
-    "mean pooling → Random Forest → LIME"
+    "\nRandom Forest verification PASSED."
 )
 
 
 # ============================================================
-# CREATE LIME EXPLAINER
+# LIME EXPLAINER
 # ============================================================
 
-explainer = LimeImageExplainer(
-    random_state=RANDOM_STATE
+explainer = lime_image.LimeImageExplainer(
+    verbose=False
 )
 
 
 # ============================================================
-# PROCESS EACH MISCLASSIFIED PAGE
+# CREATE LIME SEGMENTATION
 # ============================================================
 
-for error_number, sample_index in enumerate(
-    error_indices,
-    start=1
+def create_lime_segmentation(
+    image,
+    retained_patch_numbers
+):
+    """
+    Create a segmentation map where each RETAINED patch
+    receives one LIME segment.
+
+    Pixels belonging to non-retained regions receive a
+    separate ignored segment.
+
+    Segment IDs:
+        0 ... K-1 = retained patches
+        K         = ignored/non-retained pixels
+
+    This allows the number of LIME regions to vary by page.
+    """
+
+    source_patches = create_source_patches(
+        image
+    )
+
+    width, height = image.size
+
+    segmentation = np.full(
+        (height, width),
+        fill_value=len(retained_patch_numbers),
+        dtype=np.int32
+    )
+
+    retained_patch_numbers = list(
+        retained_patch_numbers
+    )
+
+    patch_to_segment = {}
+
+    for segment_id, patch_number in enumerate(
+        retained_patch_numbers
+    ):
+
+        patch_to_segment[
+            patch_number
+        ] = segment_id
+
+    for patch_info in source_patches:
+
+        patch_number = patch_info[
+            "patch_number"
+        ]
+
+        if patch_number not in patch_to_segment:
+            continue
+
+        segment_id = patch_to_segment[
+            patch_number
+        ]
+
+        left, top, right, bottom = (
+            patch_info["box"]
+        )
+
+        segmentation[
+            top:bottom,
+            left:right
+        ] = segment_id
+
+    return segmentation
+
+
+# ============================================================
+# CREATE PREDICTION FUNCTION FOR ONE PAGE
+# ============================================================
+
+def create_prediction_function(
+    retained_patch_numbers
+):
+    """
+    Create a LIME prediction function for one page.
+
+    The same retained patch numbers are used for every
+    perturbed version of that page.
+    """
+
+    retained_patch_numbers = list(
+        retained_patch_numbers
+    )
+
+    def predict_images(images):
+
+        predictions = []
+
+        for image_array in images:
+
+            image = Image.fromarray(
+                image_array.astype(
+                    np.uint8
+                )
+            ).convert("RGB")
+
+            page_feature = (
+                create_page_feature_from_image(
+                    image,
+                    retained_patch_numbers
+                )
+            )
+
+            probabilities = (
+                rf_classifier.predict_proba(
+                    page_feature.reshape(
+                        1,
+                        -1
+                    )
+                )[0]
+            )
+
+            predictions.append(
+                probabilities
+            )
+
+        return np.asarray(
+            predictions
+        )
+
+    return predict_images
+
+
+# ============================================================
+# VISUALIZATION HELPERS
+# ============================================================
+
+def create_region_overlay(
+    original_image,
+    source_patches,
+    retained_patch_numbers,
+    local_exp,
+    positive=True
+):
+    """
+    Create a colored overlay.
+
+    Positive LIME weights:
+        green
+
+    Negative LIME weights:
+        red
+    """
+
+    original = original_image.convert(
+        "RGBA"
+    )
+
+    overlay = Image.new(
+        "RGBA",
+        original.size,
+        (0, 0, 0, 0)
+    )
+
+    # Map patch number -> LIME segment ID
+
+    patch_to_segment = {
+        patch_number: segment_id
+        for segment_id, patch_number
+        in enumerate(
+            retained_patch_numbers
+        )
+    }
+
+    # Convert LIME output into a dictionary
+
+    weight_by_segment = {
+        int(segment_id): float(weight)
+        for segment_id, weight
+        in local_exp
+    }
+
+    max_abs_weight = max(
+        [
+            abs(weight)
+            for segment_id, weight
+            in local_exp
+            if int(segment_id)
+            < len(retained_patch_numbers)
+        ],
+        default=1.0
+    )
+
+    if max_abs_weight == 0:
+        max_abs_weight = 1.0
+
+    from PIL import ImageDraw
+
+    draw = ImageDraw.Draw(
+        overlay,
+        "RGBA"
+    )
+
+    for patch_info in source_patches:
+
+        patch_number = patch_info[
+            "patch_number"
+        ]
+
+        if patch_number not in patch_to_segment:
+            continue
+
+        segment_id = patch_to_segment[
+            patch_number
+        ]
+
+        weight = weight_by_segment.get(
+            segment_id,
+            0.0
+        )
+
+        if positive and weight <= 0:
+            continue
+
+        if not positive and weight >= 0:
+            continue
+
+        strength = min(
+            abs(weight) / max_abs_weight,
+            1.0
+        )
+
+        # Keep the overlay visible but not completely opaque.
+
+        alpha = int(
+            60 + 150 * strength
+        )
+
+        if positive:
+
+            fill = (
+                0,
+                255,
+                0,
+                alpha
+            )
+
+        else:
+
+            fill = (
+                255,
+                0,
+                0,
+                alpha
+            )
+
+        left, top, right, bottom = (
+            patch_info["box"]
+        )
+
+        draw.rectangle(
+            [
+                left,
+                top,
+                right - 1,
+                bottom - 1
+            ],
+            fill=fill,
+            outline=(
+                255,
+                255,
+                255,
+                180
+            ),
+            width=3
+        )
+
+    return Image.alpha_composite(
+        original,
+        overlay
+    ).convert("RGB")
+
+
+def create_combined_overlay(
+    original_image,
+    source_patches,
+    retained_patch_numbers,
+    local_exp
+):
+    """
+    Create a single image showing:
+        green = positive
+        red   = negative
+    """
+
+    original = original_image.convert(
+        "RGBA"
+    )
+
+    overlay = Image.new(
+        "RGBA",
+        original.size,
+        (0, 0, 0, 0)
+    )
+
+    patch_to_segment = {
+        patch_number: segment_id
+        for segment_id, patch_number
+        in enumerate(
+            retained_patch_numbers
+        )
+    }
+
+    weight_by_segment = {
+        int(segment_id): float(weight)
+        for segment_id, weight
+        in local_exp
+    }
+
+    relevant_weights = [
+        abs(weight)
+        for segment_id, weight
+        in local_exp
+        if int(segment_id)
+        < len(retained_patch_numbers)
+    ]
+
+    max_abs_weight = max(
+        relevant_weights,
+        default=1.0
+    )
+
+    if max_abs_weight == 0:
+        max_abs_weight = 1.0
+
+    from PIL import ImageDraw
+
+    draw = ImageDraw.Draw(
+        overlay,
+        "RGBA"
+    )
+
+    for patch_info in source_patches:
+
+        patch_number = patch_info[
+            "patch_number"
+        ]
+
+        if patch_number not in patch_to_segment:
+            continue
+
+        segment_id = patch_to_segment[
+            patch_number
+        ]
+
+        weight = weight_by_segment.get(
+            segment_id,
+            0.0
+        )
+
+        if weight == 0:
+            continue
+
+        strength = min(
+            abs(weight) / max_abs_weight,
+            1.0
+        )
+
+        alpha = int(
+            60 + 150 * strength
+        )
+
+        if weight > 0:
+
+            fill = (
+                0,
+                255,
+                0,
+                alpha
+            )
+
+        else:
+
+            fill = (
+                255,
+                0,
+                0,
+                alpha
+            )
+
+        left, top, right, bottom = (
+            patch_info["box"]
+        )
+
+        draw.rectangle(
+            [
+                left,
+                top,
+                right - 1,
+                bottom - 1
+            ],
+            fill=fill,
+            outline=(
+                255,
+                255,
+                255,
+                180
+            ),
+            width=3
+        )
+
+    return Image.alpha_composite(
+        original,
+        overlay
+    ).convert("RGB")
+
+
+# ============================================================
+# PROCESS ONE MISCLASSIFIED PAGE
+# ============================================================
+
+def process_misclassified_page(
+    test_index
 ):
 
-    print(
-        "\n" +
-        "=" * 60
+    actual_label = int(
+        y_test_pages[test_index]
     )
+
+    predicted_label = int(
+        test_predictions[test_index]
+    )
+
+    writer, page_name = (
+        ordered_page_keys[test_index]
+    )
+
+    page_path = (
+        ML_DATASET_DIR
+        / writer
+        / page_name
+    )
+
+    print("\n" + "-" * 70)
 
     print(
         f"PROCESSING ERROR "
-        f"{error_number}/{len(error_indices)}"
+        f"{test_index + 1}/"
+        f"{len(incorrect_indices)}"
     )
 
     print(
-        "=" * 60
-    )
-
-
-    # ========================================================
-    # GET PAGE INFORMATION
-    # ========================================================
-
-    sample_info = (
-        test_page_information[
-            sample_index
-        ]
-    )
-
-    actual_writer_id = (
-        int(
-            y_test[
-                sample_index
-            ]
-        )
-    )
-
-    predicted_writer_id = (
-        int(
-            predictions[
-                sample_index
-            ]
-        )
-    )
-
-    actual_writer = (
-        sample_info[
-            "writer"
-        ]
-    )
-
-    page_key = (
-        sample_info[
-            "page_key"
-        ]
-    )
-
-    kept_patch_numbers = (
-        sample_info[
-            "patch_numbers"
-        ]
-    )
-
-
-    print(
-        f"\nTest sample index : "
-        f"{sample_index}"
+        f"Page: {writer}/{page_name}"
     )
 
     print(
-        f"Actual writer     : "
-        f"{actual_writer}"
+        f"Actual writer: {actual_label}"
     )
 
     print(
-        f"Actual writer ID  : "
-        f"{actual_writer_id}"
+        f"Predicted writer: {predicted_label}"
     )
 
     print(
-        f"Predicted writer ID: "
-        f"{predicted_writer_id}"
+        f"Original page: {page_path}"
+    )
+
+
+    # --------------------------------------------------------
+    # Load original page
+    # --------------------------------------------------------
+
+    original_image = Image.open(
+        page_path
+    ).convert("RGB")
+
+
+    print(
+        f"Original image size: "
+        f"{original_image.size}"
+    )
+
+
+    # --------------------------------------------------------
+    # Get exact retained patch numbers
+    # --------------------------------------------------------
+
+    key = page_key(
+        writer,
+        page_name
+    )
+
+    retained_patch_numbers = (
+        test_page_groups[key]
     )
 
     print(
-        f"Page              : "
-        f"{page_key}.jpg"
+        f"Retained patches: "
+        f"{len(retained_patch_numbers)}"
     )
 
     print(
-        f"Used patch numbers: "
-        f"{kept_patch_numbers}"
+        f"Patch numbers: "
+        f"{retained_patch_numbers}"
     )
 
 
-    # ========================================================
-    # CREATE OUTPUT DIRECTORY
-    # ========================================================
+    # --------------------------------------------------------
+    # Recreate exact source patches
+    # --------------------------------------------------------
 
-    error_dir = (
-        RESULTS_DIR /
-        f"error_{error_number:02d}_"
-        f"{actual_writer}_"
-        f"{page_key}"
+    source_patches = create_source_patches(
+        original_image
     )
 
-    error_dir.mkdir(
+    print(
+        f"Geometric patches: "
+        f"{len(source_patches)}"
+    )
+
+
+    # --------------------------------------------------------
+    # Create output directory
+    # --------------------------------------------------------
+
+    page_stem = Path(
+        page_name
+    ).stem
+
+    page_output_dir = (
+        RESULTS_DIR
+        / f"{writer}_{page_stem}"
+    )
+
+    page_output_dir.mkdir(
         parents=True,
         exist_ok=True
     )
 
 
-    # ========================================================
-    # LOAD ORIGINAL PAGE
-    # ========================================================
+    # --------------------------------------------------------
+    # Save original image
+    # --------------------------------------------------------
 
-    page_filename = page_key
-
-    if not page_filename.lower().endswith(
-        (".jpg", ".jpeg", ".png", ".bmp")
-    ):
-        page_filename += ".jpg"
-
-    page_path = (
-        ML_DATASET_DIR /
-        actual_writer /
-        page_filename
+    original_image.save(
+        page_output_dir
+        / "original_page.png"
     )
 
 
-    if not page_path.exists():
+    # --------------------------------------------------------
+    # Create LIME segmentation
+    # --------------------------------------------------------
 
-        print(
-            "\nWARNING: Original page not found:"
-        )
-
-        print(
-            page_path
-        )
-
-        print(
-            "Skipping this error."
-        )
-
-        continue
+    segmentation = create_lime_segmentation(
+        original_image,
+        retained_patch_numbers
+    )
 
 
-    original_image = (
-        Image.open(
-            page_path
-        ).convert(
-            "RGB"
+    # --------------------------------------------------------
+    # Create prediction function
+    # --------------------------------------------------------
+
+    predict_images = (
+        create_prediction_function(
+            retained_patch_numbers
         )
     )
 
 
-    original_array = (
-        np.asarray(
-            original_image
-        )
+    # --------------------------------------------------------
+    # Convert image to NumPy
+    # --------------------------------------------------------
+
+    original_array = np.asarray(
+        original_image
     )
 
+
+    # --------------------------------------------------------
+    # Run LIME
+    # --------------------------------------------------------
 
     print(
-        "\nOriginal page:"
+        "Running Image LIME..."
     )
-
-    print(
-        f"Path: {page_path}"
-    )
-
-    print(
-        f"Size: {original_image.size}"
-    )
-
-
-    # ========================================================
-    # CREATE LIME SEGMENTATION
-    # ========================================================
-
-    segments = (
-        create_patch_segments(
-            original_array
-        )
-    )
-
-
-    number_of_regions = (
-        len(
-            np.unique(
-                segments
-            )
-        )
-    )
-
-
-    print(
-        "\nNumber of LIME regions:",
-        number_of_regions
-    )
-
-
-    # ========================================================
-    # CREATE PAGE PREDICTION FUNCTION
-    # ========================================================
-
-    prediction_function = (
-        make_prediction_function(
-            random_forest,
-            kept_patch_numbers
-        )
-    )
-
-
-    # ========================================================
-    # VERIFY ORIGINAL PAGE PREDICTION
-    # ========================================================
-
-    original_probabilities = (
-        prediction_function(
-            [
-                original_array
-            ]
-        )
-    )
-
-
-    predicted_class_index = (
-        list(
-            random_forest.classes_
-        ).index(
-            predicted_writer_id
-        )
-    )
-
-
-    predicted_probability = (
-        original_probabilities[
-            0,
-            predicted_class_index
-        ]
-    )
-
-
-    print(
-        "\nOriginal page prediction:"
-    )
-
-    print(
-        f"Actual writer     : "
-        f"{actual_writer}"
-    )
-
-    print(
-        f"Predicted writer  : "
-        f"{predicted_writer_id}"
-    )
-
-    print(
-        f"Prediction probability: "
-        f"{predicted_probability:.4f}"
-    )
-
-
-    # ========================================================
-    # RUN IMAGE LIME
-    # ========================================================
-
-    print(
-        "\nGenerating Image LIME..."
-    )
-
-    print(
-        "This may take some time..."
-    )
-
 
     explanation = (
         explainer.explain_instance(
-
-            image=original_array,
-
-            classifier_fn=(
-                prediction_function
+            original_array,
+            predict_images,
+            labels=(predicted_label,),
+            top_labels=None,
+            hide_color=0,
+            num_features=len(
+                retained_patch_numbers
             ),
-
-            labels=[
-                predicted_class_index
-            ],
-
-            hide_color=255,
-
-            num_features=(
-                number_of_regions
-            ),
-
-            num_samples=(
-                LIME_NUM_SAMPLES
-            ),
-
-            batch_size=10,
-
-            segmentation_fn=(
-                create_patch_segments
-            ),
-
-            random_seed=(
-                RANDOM_STATE
-            )
+            num_samples=LIME_NUM_SAMPLES,
+            segmentation_fn=lambda image: segmentation,
+            random_seed=RANDOM_STATE
         )
     )
 
 
-    # ========================================================
-    # GET LIME WEIGHTS
-    # ========================================================
+    # --------------------------------------------------------
+    # Find correct local explanation key
+    # --------------------------------------------------------
 
-    local_explanation = (
+    available_labels = list(
+        explanation.local_exp.keys()
+    )
+
+    explanation_key = None
+
+    for key_value in available_labels:
+
+        if int(key_value) == int(
+            predicted_label
+        ):
+
+            explanation_key = key_value
+
+            break
+
+
+    if explanation_key is None:
+
+        raise ValueError(
+            "\nCould not find LIME explanation "
+            f"for predicted label "
+            f"{predicted_label}.\n"
+            f"Available labels: "
+            f"{available_labels}"
+        )
+
+
+    local_exp = (
         explanation.local_exp[
-            predicted_class_index
+            explanation_key
         ]
     )
 
 
-    lime_weights = {
-        int(segment_id): float(weight)
+    # --------------------------------------------------------
+    # Remove ignored/background segment
+    # --------------------------------------------------------
 
-        for (
-            segment_id,
-            weight
-        ) in local_explanation
-    }
+    number_of_retained = len(
+        retained_patch_numbers
+    )
+
+    filtered_local_exp = [
+        (
+            int(segment_id),
+            float(weight)
+        )
+        for segment_id, weight
+        in local_exp
+        if int(segment_id)
+        < number_of_retained
+    ]
 
 
-    # ========================================================
-    # SAVE TEXT EXPLANATION
-    # ========================================================
+    # Sort strongest absolute effects first
 
-    text_path = (
-        error_dir /
-        "image_lime_error_analysis.txt"
+    filtered_local_exp.sort(
+        key=lambda x: abs(x[1]),
+        reverse=True
+    )
+
+
+    # --------------------------------------------------------
+    # Print LIME weights
+    # --------------------------------------------------------
+
+    print(
+        "\nLIME weights:"
+    )
+
+    for segment_id, weight in (
+        filtered_local_exp
+    ):
+
+        patch_number = (
+            retained_patch_numbers[
+                segment_id
+            ]
+        )
+
+        print(
+            f"  Patch {patch_number:02d}: "
+            f"{weight:+.6f}"
+        )
+
+
+    # --------------------------------------------------------
+    # Create positive / negative images
+    # --------------------------------------------------------
+
+    positive_image = (
+        create_region_overlay(
+            original_image,
+            source_patches,
+            retained_patch_numbers,
+            filtered_local_exp,
+            positive=True
+        )
+    )
+
+    negative_image = (
+        create_region_overlay(
+            original_image,
+            source_patches,
+            retained_patch_numbers,
+            filtered_local_exp,
+            positive=False
+        )
+    )
+
+    combined_image = (
+        create_combined_overlay(
+            original_image,
+            source_patches,
+            retained_patch_numbers,
+            filtered_local_exp
+        )
+    )
+
+
+    # --------------------------------------------------------
+    # Save images
+    # --------------------------------------------------------
+
+    positive_image.save(
+        page_output_dir
+        / "lime_positive_green.png"
+    )
+
+    negative_image.save(
+        page_output_dir
+        / "lime_negative_red.png"
+    )
+
+    combined_image.save(
+        page_output_dir
+        / "lime_red_green_explanation.png"
+    )
+
+
+    # --------------------------------------------------------
+    # Calculate summary
+    # --------------------------------------------------------
+
+    positive_patches = []
+
+    negative_patches = []
+
+    for segment_id, weight in (
+        filtered_local_exp
+    ):
+
+        patch_number = (
+            retained_patch_numbers[
+                segment_id
+            ]
+        )
+
+        if weight > 0:
+
+            positive_patches.append(
+                (
+                    patch_number,
+                    weight
+                )
+            )
+
+        elif weight < 0:
+
+            negative_patches.append(
+                (
+                    patch_number,
+                    weight
+                )
+            )
+
+
+    # --------------------------------------------------------
+    # Save text explanation
+    # --------------------------------------------------------
+
+    explanation_file = (
+        page_output_dir
+        / "image_lime_error_analysis.txt"
     )
 
 
     with open(
-        text_path,
+        explanation_file,
         "w",
         encoding="utf-8"
     ) as f:
 
         f.write(
-            "ALEXNET IMAGE LIME "
-            "ERROR ANALYSIS\n"
+            "IMAGE LIME ERROR ANALYSIS\n"
         )
 
         f.write(
-            "=" * 60 +
-            "\n\n"
+            "=" * 60 + "\n\n"
         )
 
         f.write(
-            f"Error number: "
-            f"{error_number}\n"
+            f"Page: {writer}/{page_name}\n"
         )
 
         f.write(
-            f"Test sample index: "
-            f"{sample_index}\n"
+            f"Actual writer: {actual_label}\n"
         )
 
         f.write(
-            f"Original page: "
-            f"{page_path}\n"
+            f"Predicted writer: {predicted_label}\n"
         )
 
         f.write(
-            f"Actual writer: "
-            f"{actual_writer}\n"
+            f"Image size: "
+            f"{original_image.size}\n"
         )
 
         f.write(
-            f"Actual writer ID: "
-            f"{actual_writer_id}\n"
+            f"Geometric patches: "
+            f"{len(source_patches)}\n"
         )
 
         f.write(
-            f"Predicted writer ID: "
-            f"{predicted_writer_id}\n"
+            f"Retained patches: "
+            f"{len(retained_patch_numbers)}\n"
         )
 
         f.write(
-            f"Prediction probability: "
-            f"{predicted_probability:.6f}\n"
+            f"Retained patch numbers: "
+            f"{retained_patch_numbers}\n\n"
+        )
+
+
+        f.write(
+            "POSITIVE PATCHES "
+            "(support predicted writer)\n"
         )
 
         f.write(
-            f"Number of LIME regions: "
-            f"{number_of_regions}\n"
+            "-" * 60 + "\n"
         )
 
-        f.write(
-            f"Used patch numbers: "
-            f"{kept_patch_numbers}\n\n"
-        )
+        if positive_patches:
 
-        f.write(
-            "LIME REGION CONTRIBUTIONS\n"
-        )
+            for patch_number, weight in (
+                positive_patches
+            ):
 
-        f.write(
-            "-" * 60 +
-            "\n"
-        )
-
-
-        sorted_weights = sorted(
-            lime_weights.items(),
-            key=lambda x: abs(
-                x[1]
-            ),
-            reverse=True
-        )
-
-
-        for (
-            segment_id,
-            weight
-        ) in sorted_weights:
-
-            patch_number = (
-                segment_id + 1
-            )
-
-            if weight > 0:
-
-                effect = (
-                    "POSITIVE - "
-                    "supports prediction"
+                f.write(
+                    f"Patch {patch_number:02d}: "
+                    f"{weight:+.6f}\n"
                 )
 
-            elif weight < 0:
-
-                effect = (
-                    "NEGATIVE - "
-                    "opposes prediction"
-                )
-
-            else:
-
-                effect = (
-                    "NEUTRAL"
-                )
-
+        else:
 
             f.write(
-                f"Patch "
-                f"{patch_number:02d}: "
-                f"{weight:+.6f} "
-                f"({effect})\n"
+                "No positive patches.\n"
             )
 
 
-    # ========================================================
-    # CREATE VISUALIZATION ARRAYS
-    # ========================================================
-
-    height, width = (
-        original_array.shape[:2]
-    )
-
-
-    positive_overlay = np.zeros(
-        (
-            height,
-            width,
-            4
-        ),
-        dtype=np.float32
-    )
-
-
-    negative_overlay = np.zeros(
-        (
-            height,
-            width,
-            4
-        ),
-        dtype=np.float32
-    )
-
-
-    combined_overlay = np.zeros(
-        (
-            height,
-            width,
-            4
-        ),
-        dtype=np.float32
-    )
-
-
-    max_weight = max(
-        [
-            abs(weight)
-            for weight
-            in lime_weights.values()
-        ]
-        or [1.0]
-    )
-
-
-    # ========================================================
-    # APPLY RED / GREEN COLORS
-    # ========================================================
-
-    for (
-        segment_id,
-        weight
-    ) in lime_weights.items():
-
-        mask = (
-            segments ==
-            segment_id
+        f.write(
+            "\nNEGATIVE PATCHES "
+            "(oppose predicted writer)\n"
         )
 
+        f.write(
+            "-" * 60 + "\n"
+        )
 
-        alpha = (
-            0.20 +
-            0.55 *
-            (
-                abs(weight) /
-                max_weight
+        if negative_patches:
+
+            for patch_number, weight in (
+                negative_patches
+            ):
+
+                f.write(
+                    f"Patch {patch_number:02d}: "
+                    f"{weight:+.6f}\n"
+                )
+
+        else:
+
+            f.write(
+                "No negative patches.\n"
             )
+
+
+        f.write(
+            "\nALL LIME WEIGHTS\n"
+        )
+
+        f.write(
+            "-" * 60 + "\n"
+        )
+
+        for segment_id, weight in (
+            filtered_local_exp
+        ):
+
+            patch_number = (
+                retained_patch_numbers[
+                    segment_id
+                ]
+            )
+
+            f.write(
+                f"Patch {patch_number:02d}: "
+                f"{weight:+.6f}\n"
+            )
+
+
+    print(
+        f"\nSaved results to:\n"
+        f"{page_output_dir}"
+    )
+
+    return {
+        "writer": writer,
+        "page": page_name,
+        "actual": actual_label,
+        "predicted": predicted_label,
+        "retained_patches": len(
+            retained_patch_numbers
+        ),
+        "positive_count": len(
+            positive_patches
+        ),
+        "negative_count": len(
+            negative_patches
+        ),
+        "output_dir": str(
+            page_output_dir
+        )
+    }
+
+
+# ============================================================
+# PROCESS ALL MISCLASSIFIED PAGES
+# ============================================================
+
+print("\n" + "=" * 70)
+print("STARTING LIME ERROR ANALYSIS")
+print("=" * 70)
+
+print(
+    f"Pages to process: "
+    f"{len(incorrect_indices)}"
+)
+
+
+all_results = []
+
+processing_errors = []
+
+
+for counter, test_index in enumerate(
+    incorrect_indices,
+    start=1
+):
+
+    try:
+
+        result = process_misclassified_page(
+            test_index
+        )
+
+        all_results.append(
+            result
+        )
+
+    except Exception as error:
+
+        writer, page_name = (
+            ordered_page_keys[
+                test_index
+            ]
+        )
+
+        print(
+            "\nPROCESSING ERROR"
+        )
+
+        print(
+            f"Page: {writer}/{page_name}"
+        )
+
+        print(
+            f"Error: {error}"
+        )
+
+        processing_errors.append(
+            {
+                "page": f"{writer}/{page_name}",
+                "error": str(error)
+            }
         )
 
 
-        if weight > 0:
-
-            # Green =
-            # supports predicted writer
-
-            positive_overlay[
-                mask
-            ] = [
-                0.0,
-                1.0,
-                0.0,
-                alpha
-            ]
-
-
-            combined_overlay[
-                mask
-            ] = [
-                0.0,
-                1.0,
-                0.0,
-                alpha
-            ]
-
-
-        elif weight < 0:
-
-            # Red =
-            # opposes predicted writer
-
-            negative_overlay[
-                mask
-            ] = [
-                1.0,
-                0.0,
-                0.0,
-                alpha
-            ]
-
-
-            combined_overlay[
-                mask
-            ] = [
-                1.0,
-                0.0,
-                0.0,
-                alpha
-            ]
-
-
-    # ========================================================
-    # SAVE ORIGINAL PAGE
-    # ========================================================
-
-    original_output = (
-        error_dir /
-        "original_page.png"
-    )
-
-
-    plt.figure(
-        figsize=(10, 12)
-    )
-
-    plt.imshow(
-        original_array
-    )
-
-    plt.axis(
-        "off"
-    )
-
-    plt.title(
-        f"Original Page - "
-        f"Actual: {actual_writer}, "
-        f"Predicted: "
-        f"{predicted_writer_id}"
-    )
-
-    plt.tight_layout()
-
-    plt.savefig(
-        original_output,
-        dpi=200,
-        bbox_inches="tight"
-    )
-
-    plt.close()
-
-
-    # ========================================================
-    # SAVE COMBINED RED/GREEN EXPLANATION
-    # ========================================================
-
-    lime_output = (
-        error_dir /
-        "lime_red_green_explanation.png"
-    )
-
-
-    plt.figure(
-        figsize=(10, 12)
-    )
-
-    plt.imshow(
-        original_array
-    )
-
-    plt.imshow(
-        combined_overlay
-    )
-
-    plt.axis(
-        "off"
-    )
-
-    plt.title(
-        "Image LIME Explanation\n"
-        "Green = supports prediction | "
-        "Red = opposes prediction"
-    )
-
-    plt.tight_layout()
-
-    plt.savefig(
-        lime_output,
-        dpi=200,
-        bbox_inches="tight"
-    )
-
-    plt.close()
-
-
-    # ========================================================
-    # SAVE POSITIVE REGIONS
-    # ========================================================
-
-    positive_output = (
-        error_dir /
-        "lime_positive_green.png"
-    )
-
-
-    plt.figure(
-        figsize=(10, 12)
-    )
-
-    plt.imshow(
-        original_array
-    )
-
-    plt.imshow(
-        positive_overlay
-    )
-
-    plt.axis(
-        "off"
-    )
-
-    plt.title(
-        "Positive LIME Regions - "
-        "Support Predicted Writer"
-    )
-
-    plt.tight_layout()
-
-    plt.savefig(
-        positive_output,
-        dpi=200,
-        bbox_inches="tight"
-    )
-
-    plt.close()
-
-
-    # ========================================================
-    # SAVE NEGATIVE REGIONS
-    # ========================================================
-
-    negative_output = (
-        error_dir /
-        "lime_negative_red.png"
-    )
-
-
-    plt.figure(
-        figsize=(10, 12)
-    )
-
-    plt.imshow(
-        original_array
-    )
-
-    plt.imshow(
-        negative_overlay
-    )
-
-    plt.axis(
-        "off"
-    )
-
-    plt.title(
-        "Negative LIME Regions - "
-        "Oppose Predicted Writer"
-    )
-
-    plt.tight_layout()
-
-    plt.savefig(
-        negative_output,
-        dpi=200,
-        bbox_inches="tight"
-    )
-
-    plt.close()
-
-
-    # ========================================================
-    # PRINT COMPLETION
-    # ========================================================
-
-    print(
-        "\nImage LIME complete."
-    )
-
-    print(
-        f"Results saved to:"
-    )
-
-    print(
-        error_dir
-    )
-
-
 # ============================================================
-# ALL ERRORS COMPLETE
+# FINAL SUMMARY
 # ============================================================
 
+print("\n" + "=" * 70)
+print("IMAGE LIME COMPLETE")
+print("=" * 70)
+
+
 print(
-    "\n" +
-    "=" * 60
+    f"Successfully processed: "
+    f"{len(all_results)} / "
+    f"{len(incorrect_indices)}"
 )
 
 print(
-    "ALL IMAGE LIME ERROR ANALYSIS COMPLETE"
+    f"Processing errors: "
+    f"{len(processing_errors)}"
 )
 
-print(
-    "=" * 60
-)
 
-print(
-    f"\nProcessed "
-    f"{len(error_indices)} "
-    f"misclassified pages."
-)
+# ------------------------------------------------------------
+# Save overall summary
+# ------------------------------------------------------------
 
-print(
-    "\nResults directory:"
-)
-
-print(
+summary_path = (
     RESULTS_DIR
+    / "overall_image_lime_summary.txt"
 )
 
-print(
-    "\nEach error has its own folder containing:"
-)
+
+with open(
+    summary_path,
+    "w",
+    encoding="utf-8"
+) as f:
+
+    f.write(
+        "ALEXNET IMAGE LIME ERROR ANALYSIS\n"
+    )
+
+    f.write(
+        "=" * 70 + "\n\n"
+    )
+
+    f.write(
+        f"Random Forest train accuracy: "
+        f"{train_accuracy * 100:.2f}%\n"
+    )
+
+    f.write(
+        f"Random Forest test accuracy: "
+        f"{test_accuracy * 100:.2f}%\n"
+    )
+
+    f.write(
+        f"Correct test pages: "
+        f"{len(correct_indices)} / "
+        f"{len(y_test_pages)}\n"
+    )
+
+    f.write(
+        f"Incorrect test pages: "
+        f"{len(incorrect_indices)} / "
+        f"{len(y_test_pages)}\n\n"
+    )
+
+
+    f.write(
+        "SUCCESSFULLY PROCESSED PAGES\n"
+    )
+
+    f.write(
+        "-" * 70 + "\n"
+    )
+
+    for result in all_results:
+
+        f.write(
+            f"{result['writer']}/"
+            f"{result['page']} | "
+            f"Actual={result['actual']} | "
+            f"Predicted={result['predicted']} | "
+            f"Retained patches="
+            f"{result['retained_patches']} | "
+            f"Positive="
+            f"{result['positive_count']} | "
+            f"Negative="
+            f"{result['negative_count']}\n"
+        )
+
+
+    f.write(
+        "\nPROCESSING ERRORS\n"
+    )
+
+    f.write(
+        "-" * 70 + "\n"
+    )
+
+    if processing_errors:
+
+        for error in processing_errors:
+
+            f.write(
+                f"{error['page']}\n"
+            )
+
+            f.write(
+                f"Error: {error['error']}\n\n"
+            )
+
+    else:
+
+        f.write(
+            "None\n"
+        )
+
 
 print(
-    "1. original_page.png"
+    f"\nOverall summary saved to:\n"
+    f"{summary_path}"
 )
 
-print(
-    "2. lime_red_green_explanation.png"
-)
 
-print(
-    "3. lime_positive_green.png"
-)
+if processing_errors:
 
-print(
-    "4. lime_negative_red.png"
-)
+    print(
+        "\nWARNING: Some pages failed."
+    )
 
-print(
-    "5. image_lime_error_analysis.txt"
-)
+else:
+
+    print(
+        "\nALL 12 MISCLASSIFIED PAGES "
+        "PROCESSED SUCCESSFULLY."
+    )
