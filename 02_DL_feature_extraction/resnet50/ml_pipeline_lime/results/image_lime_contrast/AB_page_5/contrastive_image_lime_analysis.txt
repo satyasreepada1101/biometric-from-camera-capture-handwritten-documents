@@ -1,0 +1,50 @@
+RESNET50 CONTRASTIVE IMAGE LIME ANALYSIS
+======================================================================
+
+Page: AB/page_5.jpg
+Actual writer: 2
+Predicted writer: 8
+Classifier: RANDOM_FOREST
+Image size: (1069, 1684)
+Geometric patches: 12
+Retained patches: 12
+Retained patch numbers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+
+CONTRASTIVE DEFINITION
+----------------------------------------------------------------------
+Contrastive score = Predicted-writer LIME weight - Actual-writer LIME weight
+Positive = favors predicted writer
+Negative = favors actual writer
+
+PATCH-WISE CONTRASTIVE RESULTS
+----------------------------------------------------------------------
+Patch 06: Actual=+0.000453 | Predicted=+0.009202 | Contrast=+0.008749
+Patch 08: Actual=+0.010321 | Predicted=+0.003133 | Contrast=-0.007187
+Patch 03: Actual=+0.016669 | Predicted=+0.010397 | Contrast=-0.006272
+Patch 10: Actual=+0.006265 | Predicted=+0.000327 | Contrast=-0.005938
+Patch 11: Actual=+0.005967 | Predicted=+0.001233 | Contrast=-0.004734
+Patch 07: Actual=+0.010045 | Predicted=+0.005806 | Contrast=-0.004238
+Patch 04: Actual=+0.004555 | Predicted=+0.002254 | Contrast=-0.002301
+Patch 02: Actual=+0.005291 | Predicted=+0.003208 | Contrast=-0.002082
+Patch 12: Actual=+0.007774 | Predicted=+0.009779 | Contrast=+0.002004
+Patch 05: Actual=+0.007310 | Predicted=+0.007055 | Contrast=-0.000255
+Patch 01: Actual=+0.001634 | Predicted=+0.001812 | Contrast=+0.000179
+Patch 09: Actual=+0.008876 | Predicted=+0.008846 | Contrast=-0.000030
+
+PATCHES FAVORING PREDICTED WRITER
+----------------------------------------------------------------------
+Patch 06: Contrast=+0.008749
+Patch 12: Contrast=+0.002004
+Patch 01: Contrast=+0.000179
+
+PATCHES FAVORING ACTUAL WRITER
+----------------------------------------------------------------------
+Patch 08: Contrast=-0.007187
+Patch 03: Contrast=-0.006272
+Patch 10: Contrast=-0.005938
+Patch 11: Contrast=-0.004734
+Patch 07: Contrast=-0.004238
+Patch 04: Contrast=-0.002301
+Patch 02: Contrast=-0.002082
+Patch 05: Contrast=-0.000255
+Patch 09: Contrast=-0.000030

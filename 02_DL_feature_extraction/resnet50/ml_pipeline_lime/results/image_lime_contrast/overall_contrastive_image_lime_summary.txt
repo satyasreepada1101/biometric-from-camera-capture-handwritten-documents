@@ -1,0 +1,39 @@
+RESNET50 CONTRASTIVE IMAGE LIME ERROR ANALYSIS
+======================================================================
+
+Best classifier: RANDOM_FOREST
+Test accuracy: 50.00%
+Correct pages: 20 / 40
+Incorrect pages: 20 / 40
+
+CONTRASTIVE DEFINITION
+----------------------------------------------------------------------
+Positive = favors predicted writer
+Negative = favors actual writer
+
+SUCCESSFULLY PROCESSED PAGES
+----------------------------------------------------------------------
+AA/page_2.jpg | Actual=1 | Predicted=32 | Retained=16 | Predicted-favored=10 | Actual-favored=6
+AB/page_5.jpg | Actual=2 | Predicted=8 | Retained=12 | Predicted-favored=3 | Actual-favored=9
+AC/page_1.jpg | Actual=3 | Predicted=9 | Retained=12 | Predicted-favored=10 | Actual-favored=2
+AE/page_5.jpg | Actual=5 | Predicted=22 | Retained=16 | Predicted-favored=7 | Actual-favored=9
+AF/page_5.jpg | Actual=6 | Predicted=33 | Retained=12 | Predicted-favored=5 | Actual-favored=7
+AG/page_4.jpg | Actual=7 | Predicted=39 | Retained=12 | Predicted-favored=10 | Actual-favored=2
+AI/page_4.jpg | Actual=9 | Predicted=21 | Retained=16 | Predicted-favored=8 | Actual-favored=8
+D/page_3.jpg | Actual=17 | Predicted=5 | Retained=12 | Predicted-favored=3 | Actual-favored=9
+E/page_1.jpg | Actual=18 | Predicted=23 | Retained=16 | Predicted-favored=9 | Actual-favored=7
+G/page_5.jpg | Actual=20 | Predicted=4 | Retained=16 | Predicted-favored=10 | Actual-favored=6
+H/page_1.jpg | Actual=21 | Predicted=9 | Retained=12 | Predicted-favored=12 | Actual-favored=0
+I/page_4.jpg | Actual=22 | Predicted=19 | Retained=16 | Predicted-favored=10 | Actual-favored=6
+L/page_2.jpg | Actual=25 | Predicted=8 | Retained=16 | Predicted-favored=8 | Actual-favored=8
+P/page_2.jpg | Actual=29 | Predicted=26 | Retained=12 | Predicted-favored=11 | Actual-favored=1
+R/page_5.jpg | Actual=31 | Predicted=5 | Retained=12 | Predicted-favored=2 | Actual-favored=10
+T/page_1.jpg | Actual=33 | Predicted=28 | Retained=16 | Predicted-favored=9 | Actual-favored=7
+V/page_5.jpg | Actual=35 | Predicted=25 | Retained=16 | Predicted-favored=13 | Actual-favored=3
+W/page_3.jpg | Actual=36 | Predicted=1 | Retained=16 | Predicted-favored=5 | Actual-favored=11
+Y/page_4.jpg | Actual=38 | Predicted=39 | Retained=16 | Predicted-favored=2 | Actual-favored=14
+Z/page_3.jpg | Actual=39 | Predicted=33 | Retained=16 | Predicted-favored=5 | Actual-favored=11
+
+PROCESSING ERRORS
+----------------------------------------------------------------------
+None
