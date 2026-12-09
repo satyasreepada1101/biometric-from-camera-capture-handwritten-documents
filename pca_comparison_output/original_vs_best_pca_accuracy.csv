@@ -1,0 +1,6 @@
+representation,feature_family,source_csv,original_classifier,original_accuracy,original_f1_macro,best_pca_configuration,best_pca_classifier,best_pca_accuracy,best_pca_f1_macro,best_pca_reduced_features,best_pca_explained_variance,delta_accuracy
+Statistical features,Statistical,01_Statistical_features\PCA\results\patch_features\pca_comparison.csv,Logistic Regression,35.0,27.9167,PCA 0.99,Linear SVM,45.0,39.1667,4.0,0.9971607467017646,10.0
+AlexNet,CNN,02_DL_feature_extraction\PCA\results\alexnet\pca_comparison.csv,RANDOM_FOREST,70.0,63.3333,PCA 0.90,MLP,60.0,55.8333,,,-10.0
+ResNet50,CNN,02_DL_feature_extraction\PCA\results\resnet50\pca_comparison.csv,RANDOM_FOREST,57.5,52.0833,PCA 0.98,LOGISTIC_REGRESSION,57.5,51.1667,133.0,0.98092919588089,0.0
+MobileNetV2,CNN,02_DL_feature_extraction\PCA\results\mobilenetv2\pca_comparison.csv,RANDOM_FOREST,70.0,65.4167,PCA 0.99,LOGISTIC_REGRESSION,60.0,53.3333,143.0,0.9904818534851074,-10.0
+EfficientNet-B0,CNN,02_DL_feature_extraction\PCA\results\efficientnet_b0\pca_comparison.csv,LOGISTIC_REGRESSION,77.5,74.1667,PCA 0.99,LOGISTIC_REGRESSION,87.5,85.0,135.0,0.9900719523429872,10.0
